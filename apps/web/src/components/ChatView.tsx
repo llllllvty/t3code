@@ -80,6 +80,7 @@ import {
   countPreparingComposerImages,
   useComposerSendHeld,
 } from "./chat/preparingComposerImages";
+import { ComposerUsageMeter } from "./chat/ComposerUsageMeter";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
@@ -709,8 +710,9 @@ export default function ChatView(props: ChatViewProps) {
   const activeProviderThread = serverProjection?.providerThreads.find(
     (thread) => thread.id === serverProjection.thread.activeProviderThreadId,
   );
+  const retainedTurns = serverProjection ? keptProviderTurns(serverProjection) : [];
   const activeThreadLiveTokenUsage = latestProviderTurnTokenUsage(
-    serverProjection ? keptProviderTurns(serverProjection) : [],
+    retainedTurns,
     serverProjection,
     activeProviderThread,
   );
@@ -1812,6 +1814,8 @@ export default function ChatView(props: ChatViewProps) {
     isCompacting,
     runlessWorkStartedAt,
   });
+  const usageThread =
+    activeProviderThread?.providerInstanceId === activeProviderInstanceId ? activeProviderThread : null;
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
     activeThreadLiveTokenUsage,
@@ -4413,6 +4417,22 @@ export default function ChatView(props: ChatViewProps) {
                                   isDraftHeroState || composerBannerItems.length === 0
                                     ? EMPTY_COMPOSER_BANNER_ITEMS
                                     : composerBannerItems
+                                }
+                                usageMeter={
+                                  <ComposerUsageMeter
+                                    key={activeThreadKey ?? "draft"}
+                                    threadRef={routeThreadDetailRef}
+                                    runId={phase === "running" ? activeRunningTurnId : null}
+                                    providerInstanceId={activeProviderInstanceId}
+                                    model={activeUsageModel}
+                                    providers={providerStatuses}
+                                    sources={
+                                      serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES
+                                    }
+                                    contextWindow={usageThread ? activeContextWindow : null}
+                                    turns={retainedTurns}
+                                    providerThreadId={usageThread?.id ?? null}
+                                  />
                                 }
                                 resumeCompactionTokens={resumeCompactionTokens}
                                 keepFullHistory={keepFullHistory}
