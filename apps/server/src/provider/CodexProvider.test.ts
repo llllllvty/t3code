@@ -16,6 +16,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
   applyPreferredCodexDefaultModel,
+  resolveCodexModels,
   checkCodexProviderStatus,
   codexCustomEndpoint,
   codexRoutesSpendNativeQuota,
@@ -330,6 +331,28 @@ it("uses standard routing when the catalog has no default service tier", () => {
       currentValue: "default",
     },
   ]);
+});
+
+it("limits gateway discovery to selected IDs without changing regular Codex providers", () => {
+  const builtin = ["gpt-5.6-terra", "gpt-5.4"].map((slug) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities: null,
+  }));
+  const customModels = ["org/model", "gpt-5.4"];
+  const gateway = resolveCodexModels(builtin, { customModels, customModelsOnly: true });
+  assert.deepStrictEqual(
+    gateway.map((model) => [model.slug, model.isCustom, model.isDefault]),
+    [
+      ["org/model", true, true],
+      ["gpt-5.4", true, false],
+    ],
+  );
+  assert.deepStrictEqual(
+    resolveCodexModels(builtin, { customModels }).map((model) => model.slug),
+    ["gpt-5.6-terra", "gpt-5.4", "org/model"],
+  );
 });
 
 it("marks the most preferred available model as default", () => {

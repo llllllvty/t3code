@@ -23,7 +23,6 @@ import * as CodexErrors from "effect-codex-app-server/errors";
 
 import type {
   CodexSettings,
-  CustomModelSetting,
   ServerProvider,
   ServerProviderState,
   ModelCapabilities,
@@ -474,12 +473,22 @@ function applyConfiguredCodexCyberAccess(
  * the first built-in's descriptors; an entry with its own capabilities keeps
  * them.
  */
-function appendCustomCodexModels(
+export function resolveCodexModels(
   models: ReadonlyArray<ServerProviderModel>,
-  customModels: ReadonlyArray<CustomModelSetting>,
+  { customModels, customModelsOnly }: Pick<CodexSettings, "customModels" | "customModelsOnly">,
 ): ReadonlyArray<ServerProviderModel> {
   const fallbackCapabilities = models.find((model) => model.capabilities)?.capabilities ?? null;
-  return providerModelsFromSettings(models, customModels, fallbackCapabilities);
+  if (!customModelsOnly) {
+    return applyPreferredCodexDefaultModel(
+      providerModelsFromSettings(models, customModels, fallbackCapabilities),
+    );
+  }
+  const known = new Map(models.map((model) => [model.slug, model.capabilities]));
+  return providerModelsFromSettings([], customModels, fallbackCapabilities).map((model, index) => ({
+    ...model,
+    capabilities: known.get(model.slug) ?? model.capabilities,
+    isDefault: index === 0,
+  }));
 }
 
 function parseCodexSkillsListResponse(
@@ -1081,7 +1090,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
 });
 
 const emptyCodexModelsFromSettings = (codexSettings: CodexSettings): ServerProvider["models"] =>
-  appendCustomCodexModels([], codexSettings.customModels);
+  resolveCodexModels([], codexSettings);
 
 const CODEX_SLASH_COMMANDS: ServerProvider["slashCommands"] = [
   COMPACT_SLASH_COMMAND,
@@ -1328,8 +1337,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     enabled: codexSettings.enabled,
     checkedAt,
     models: pipe(
-      appendCustomCodexModels(snapshot.models ?? [], codexSettings.customModels),
-      applyPreferredCodexDefaultModel,
+      resolveCodexModels(snapshot.models ?? [], codexSettings),
       (models) => applyConfiguredCodexServiceTier(models, snapshot.serviceTier),
       (models) => applyConfiguredCodexCyberAccess(models, snapshot),
     ),

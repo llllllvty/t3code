@@ -86,6 +86,7 @@ vi.mock(import("./ProviderWizardAuthenticationStep"), async (original) => ({
   ),
 }));
 
+import { CodexGateway } from "./CodexGateway";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
 
 const remoteEnvironmentId = EnvironmentId.make("remote-device");
@@ -135,6 +136,64 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("discovers gateway models on the chosen machine and saves only checked IDs in selection order", async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const listModels = vi.fn().mockResolvedValue({
+      models: ["alpha", "beta", "beta", "other", "bad' -c"].map((id) => ({ id, name: id })),
+    });
+    await using _screen = await render(
+      <CodexGateway
+        environmentId={remoteEnvironmentId}
+        environmentLabel="Remote"
+        existingIds={new Set()}
+        saving={false}
+        onClose={vi.fn()}
+        onBack={vi.fn()}
+        onSave={onSave}
+        listModels={listModels}
+      />,
+    );
+    await type('input[type="url"]', "https://gateway.example.test/v1/");
+    await type('input[type="password"]', "synthetic");
+    await click("Fetch models");
+    expect(listModels).toHaveBeenCalledWith(
+      remoteEnvironmentId,
+      "codex_custom_gateway",
+      expect.objectContaining({ baseUrl: "https://gateway.example.test/v1", apiKey: "synthetic" }),
+    );
+    const choices = () => [...document.querySelectorAll<HTMLElement>('[role="checkbox"]')];
+    expect(choices()).toHaveLength(3);
+    expect(button("Add gateway").disabled).toBe(true);
+    await act(async () => choices()[1]!.click());
+    await type('input[aria-label="Search models"]', "ALP");
+    expect(choices()).toHaveLength(1);
+    await act(async () => choices()[0]!.click());
+    await click("Add gateway");
+    expect(onSave).toHaveBeenCalledWith(
+      "codex_custom_gateway",
+      expect.objectContaining({
+        config: expect.objectContaining({
+          customModelsOnly: true,
+          customModels: ["beta", "alpha"],
+          launchArgs: expect.stringContaining('model="beta"'),
+        }),
+      }),
+    );
+    listModels.mockResolvedValue({ models: [{ id: "other", name: "Other" }] });
+    await click("Refresh models");
+    expect(button("Add gateway").disabled).toBe(true);
+    await act(async () => choices()[0]!.click());
+    await type('input[type="password"]', "changed");
+    expect(choices()).toHaveLength(0);
+    expect(button("Add gateway").disabled).toBe(true);
+    listModels.mockResolvedValue({ error: "private error" });
+    await click("Fetch models");
+    expect(document.body.textContent).toContain("Could not list models");
+    expect(document.body.textContent).not.toContain("private error");
+    await type('input[placeholder="gpt-5.4"]', "manual");
+    expect(button("Add gateway").disabled).toBe(false);
+  });
+
   it("adds an isolated gateway with a protected key and the requested model", async () => {
     setup();
     await using _screen = await render(dialog());
@@ -171,7 +230,7 @@ describe("AddProviderInstanceDialog environment routing", () => {
     await type('input[type="password"]', "synthetic");
     await type('input[placeholder="gpt-5.4"]', "model");
     await type('input[type="url"]', "https://gateway.example.test/v1?key=bad");
-    expect(button("Test connection").disabled).toBe(true);
+    expect(button("Fetch models").disabled).toBe(true);
     expect(button("Add gateway").disabled).toBe(true);
     await type('input[type="url"]', "http://localhost:8080/v1");
     expect(button("Add gateway").disabled).toBe(false);

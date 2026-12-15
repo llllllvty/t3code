@@ -13,6 +13,8 @@ import {
 } from "@t3tools/client-runtime/provider-instance-ids";
 import { checkTextGeneratorConfig } from "../../textGenerators";
 import { randomUUID } from "../../lib/utils";
+import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
+import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -38,14 +40,19 @@ function gatewayUrl(input: string) {
   return url.href.replace(/\/+$/, "").replaceAll("'", "%27");
 }
 
+function validModel(id: string) {
+  return id.length <= MAX_CUSTOM_MODEL_LENGTH && /^[a-zA-Z0-9_./:@+-]+$/.test(id);
+}
+
 // Quote a whole -c value for the CLI tokenizer, retaining the inner TOML string quotes.
-function gatewayConfig(baseUrl: string, model: string) {
+function gatewayConfig(baseUrl: string, models: string[]) {
   const provider = `{name="Custom Gateway",base_url=${JSON.stringify(baseUrl)},env_key="${gatewayKeyName}",wire_api="responses"}`;
   return {
     setupMode: "existing",
     shadowHomePath: `~/.codex-t3/${randomUUID()}`,
-    launchArgs: `-c 'model_provider="t3_gateway"' -c 'model_providers.t3_gateway=${provider}' -c 'model=${JSON.stringify(model)}'`,
-    customModels: [model],
+    launchArgs: `-c 'model_provider="t3_gateway"' -c 'model_providers.t3_gateway=${provider}' -c 'model=${JSON.stringify(models[0])}'`,
+    customModelsOnly: true,
+    customModels: models,
   };
 }
 
@@ -57,6 +64,7 @@ export function CodexGateway({
   onClose,
   onBack,
   onSave,
+  listModels = checkTextGeneratorConfig,
 }: {
   environmentId: EnvironmentId;
   environmentLabel: string;
@@ -64,6 +72,7 @@ export function CodexGateway({
   saving: boolean;
   onClose: () => void;
   onBack: () => void;
+  listModels?: typeof checkTextGeneratorConfig;
   onSave: (id: ProviderInstanceId, instance: ProviderInstanceConfig) => Promise<void>;
 }) {
   const gt = useGT();
@@ -72,6 +81,9 @@ export function CodexGateway({
   const [key, setKey] = useState("");
   const [model, setModel] = useState("");
   const [checking, setChecking] = useState(false);
+  const [available, setAvailable] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [search, setSearch] = useState("");
   const [result, setResult] = useState<string | null>(null);
   const id = ProviderInstanceId.make(
     deriveAvailableInstanceId(
@@ -83,25 +95,48 @@ export function CodexGateway({
   const baseUrl = gatewayUrl(address.trim());
   const apiKey = key.trim();
   const slug = model.trim();
-  const validModel = /^[a-zA-Z0-9_./:@+-]+$/.test(slug);
+  const models = available.length ? selected : validModel(slug) ? [slug] : [];
+  const visible = available.filter((item) =>
+    item.toLowerCase().includes(search.trim().toLowerCase()),
+  );
   const busy = checking || saving;
-  const ready = !!name.trim() && !!baseUrl && !!apiKey && validModel && !busy;
-  async function test() {
-    if (!ready || !baseUrl) return;
-    setChecking(true);
+  const canLoad = !!baseUrl && !!apiKey && !busy;
+  const ready = canLoad && !!name.trim() && models.length > 0;
+  function resetModels() {
+    setAvailable([]);
+    setSelected([]);
+    setSearch("");
     setResult(null);
+  }
+  async function fetchModels() {
+    if (!canLoad || !baseUrl) return;
+    setChecking(true);
     try {
-      const response = await checkTextGeneratorConfig(environmentId, id, {
+      const response = await listModels(environmentId, id, {
         kind: "openaiCompatible",
         baseUrl,
         apiKey,
         enabled: true,
       });
-      if ("error" in response)
+      if ("error" in response) {
         setResult(gt`Could not list models. Check the URL, key and /models support.`);
-      else if (response.models.some((entry) => entry.id === slug))
-        setResult(gt`Connected. The gateway lists this model.`);
-      else setResult(gt`Connected, but the gateway did not list this model.`);
+        return;
+      }
+      const ids = new Set(response.models.map((entry) => entry.id));
+      const usable = [...ids].filter(validModel);
+      if (usable.length) setModel("");
+      setAvailable(usable);
+      setSearch("");
+      setSelected(
+        (available.length ? selected : [slug]).filter((item) => validModel(item) && ids.has(item)),
+      );
+      setResult(
+        !usable.length
+          ? gt`No supported model IDs returned. Enter a model ID manually.`
+          : usable.length < ids.size
+            ? gt`Some unsupported model IDs were hidden.`
+            : null,
+      );
     } finally {
       setChecking(false);
     }
@@ -119,7 +154,7 @@ export function CodexGateway({
           description={gt`Add a separate Codex provider on ${{ host: environmentLabel }}. Requires the OpenAI Responses API.`}
         />
         <WizardPanel>
-          <fieldset disabled={busy} className="grid gap-4 text-sm" onChange={() => setResult(null)}>
+          <fieldset disabled={busy} className="grid min-w-0 gap-3 text-sm">
             <label className="grid gap-1.5">
               <T>Provider name</T>
               <Input value={name} onChange={(event) => setName(event.target.value)} />
@@ -132,7 +167,10 @@ export function CodexGateway({
                 autoComplete="off"
                 spellCheck={false}
                 value={address}
-                onChange={(event) => setAddress(event.target.value)}
+                onChange={(event) => {
+                  resetModels();
+                  setAddress(event.target.value);
+                }}
               />
             </label>
             {address && !baseUrl && (
@@ -146,26 +184,88 @@ export function CodexGateway({
                 type="password"
                 autoComplete="new-password"
                 value={key}
-                onChange={(event) => setKey(event.target.value)}
+                onChange={(event) => {
+                  resetModels();
+                  setKey(event.target.value);
+                }}
               />
             </label>
-            <label className="grid gap-1.5">
-              <T>Model</T>
-              <Input
-                placeholder="gpt-5.4"
-                spellCheck={false}
-                value={model}
-                onChange={(event) => setModel(event.target.value)}
-              />
-            </label>
-            {model && !validModel && (
-              <p role="alert">
-                <T>Enter a model ID without spaces or quotes.</T>
+            {available.length ? (
+              <div className="grid min-w-0 gap-2">
+                <div className="flex items-center justify-between">
+                  <span role="status">{gt`${{ count: selected.length }} selected`}</span>
+                  <Button variant="ghost" size="sm" onClick={resetModels}>
+                    <T>Enter manually</T>
+                  </Button>
+                </div>
+                <Input
+                  aria-label={gt`Search models`}
+                  placeholder={gt`Search models`}
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                <div className="max-h-48 overflow-y-auto rounded-md border p-1">
+                  {visible.map((item) => (
+                    <label
+                      key={item}
+                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 hover:bg-muted"
+                    >
+                      <Checkbox
+                        checked={selected.includes(item)}
+                        disabled={busy}
+                        onCheckedChange={(checked) =>
+                          setSelected((previous) =>
+                            checked
+                              ? [...previous, item]
+                              : previous.filter((value) => value !== item),
+                          )
+                        }
+                      />
+                      <span className="min-w-0 break-all">{item}</span>
+                      {selected[0] === item && (
+                        <span className="ml-auto text-xs text-muted-foreground">
+                          <T>Default</T>
+                        </span>
+                      )}
+                    </label>
+                  ))}
+                  {!visible.length && (
+                    <p className="p-2">
+                      <T>No matching models</T>
+                    </p>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  <T>
+                    The first model you select is the default. Choose models that support the
+                    Responses API.
+                  </T>
+                </p>
+              </div>
+            ) : (
+              <>
+                <label className="grid gap-1.5">
+                  <T>Model ID (manual)</T>
+                  <Input
+                    placeholder="gpt-5.4"
+                    spellCheck={false}
+                    value={model}
+                    onChange={(event) => setModel(event.target.value)}
+                  />
+                </label>
+                {model && !validModel(slug) && (
+                  <p role="alert">
+                    <T>Enter a model ID without spaces or quotes.</T>
+                  </p>
+                )}
+              </>
+            )}
+            {(result || !available.length) && (
+              <p role="status" className="text-xs text-muted-foreground">
+                {result ??
+                  gt`Fetch models from /models or enter an ID manually. No chat message is sent.`}
               </p>
             )}
-            <p role="status" className="text-xs text-muted-foreground">
-              {result ?? gt`Test connection checks /models without sending a chat message.`}
-            </p>
           </fieldset>
         </WizardPanel>
         <WizardFooter
@@ -175,8 +275,8 @@ export function CodexGateway({
             </Button>
           }
         >
-          <Button variant="outline" disabled={!ready} onClick={() => void test()}>
-            {checking ? gt`Testing…` : gt`Test connection`}
+          <Button variant="outline" disabled={!canLoad} onClick={() => void fetchModels()}>
+            {checking ? gt`Loading…` : available.length ? gt`Refresh models` : gt`Fetch models`}
           </Button>
           <Button
             disabled={!ready}
@@ -186,7 +286,7 @@ export function CodexGateway({
                 driver: ProviderDriverKind.make("codex"),
                 displayName: name.trim(),
                 enabled: true,
-                config: gatewayConfig(baseUrl, slug),
+                config: gatewayConfig(baseUrl, models),
                 environment: [{ name: gatewayKeyName, value: apiKey, sensitive: true }],
               });
             }}
