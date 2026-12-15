@@ -1,4 +1,4 @@
-import { NodeId, RunId } from "@t3tools/contracts";
+import { MessageId, NodeId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { DateTime } from "effect";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -6,6 +6,8 @@ import {
   createOrchestrationV2TurnItemVisibility,
   isOrchestrationV2TurnItemVisible,
   looksLikeInterimNarration,
+  sharedForkBoundary,
+  sharedForkExchanges,
 } from "./orchestrationV2Timeline.ts";
 
 const runId = RunId.make("run:timeline-visibility");
@@ -195,5 +197,92 @@ describe("looksLikeInterimNarration", () => {
     ["No files were changed.", false],
   ])("%j is narration: %s", (text, expected) => {
     expect(looksLikeInterimNarration(text)).toBe(expected);
+  });
+});
+
+describe("shared forks", () => {
+  const rootThreadId = ThreadId.make("original");
+  const groupId = ThreadId.make("shared");
+  const source = { rootThreadId, parentThreadId: null, relationshipToParent: null };
+  const member = { ...source, sharedFork: { groupId, afterOrdinal: 2 } };
+  const child = {
+    ...source,
+    parentThreadId: rootThreadId,
+    relationshipToParent: "fork" as const,
+    sharedFork: { groupId, afterOrdinal: 0, parentThroughOrdinal: 4 },
+  };
+  it("excludes independent forks and unrelated shared groups", () => {
+    expect(sharedForkBoundary(source, member, rootThreadId)).toBeNull();
+    expect(sharedForkBoundary(child, source, rootThreadId)).toBeNull();
+    expect(
+      sharedForkBoundary(
+        child,
+        { ...member, sharedFork: { groupId: rootThreadId, afterOrdinal: 0 } },
+        rootThreadId,
+      ),
+    ).toBeNull();
+  });
+  it("skips inherited turns but includes the child's first reply", () => {
+    expect(sharedForkBoundary(child, member, rootThreadId)).toBe(4);
+    expect(sharedForkBoundary(member, child, groupId)).toBe(0);
+  });
+  it("passes only a completed user question and final answer", () => {
+    const userMessageId = MessageId.make("question");
+    const run = { id: runId, ordinal: 3, userMessageId, status: "completed" as const };
+    const base = {
+      threadId: rootThreadId,
+      runId,
+      nodeId,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.nowUnsafe(),
+    };
+    const question = {
+      ...base,
+      id: TurnItemId.make("q"),
+      type: "user_message" as const,
+      messageId: userMessageId,
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      inputIntent: "turn_start" as const,
+      text: "Hello",
+      attachments: [],
+    };
+    const answer = {
+      ...base,
+      id: TurnItemId.make("a"),
+      type: "assistant_message" as const,
+      messageId: MessageId.make("answer"),
+      text: "World",
+      streaming: false,
+    };
+    expect(
+      sharedForkExchanges(
+        [run],
+        [question, answer, { ...answer, delivery: "async", text: "later" }],
+        2,
+      ),
+    ).toEqual([{ runId, question: "Hello", answer: "World" }]);
+    expect(
+      sharedForkExchanges([run], [{ ...question, textOmitted: true, text: "" }, answer], 2, [
+        { id: userMessageId, text: "Restored" },
+      ]),
+    ).toEqual([{ runId, question: "Restored", answer: "World" }]);
+    expect(sharedForkExchanges([run], [question, answer], 3)).toEqual([]);
+    expect(sharedForkExchanges([{ ...run, status: "running" }], [question, answer], 2)).toEqual([]);
+    expect(sharedForkExchanges([run], [question, { ...answer, streaming: true }], 2)).toEqual([]);
+    expect(sharedForkExchanges([run], [question, { ...answer, phase: "commentary" }], 2)).toEqual(
+      [],
+    );
+    expect(sharedForkExchanges([run], [{ ...question, createdBy: "agent" }, answer], 2)).toEqual(
+      [],
+    );
   });
 });

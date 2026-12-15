@@ -101,6 +101,8 @@ import {
 } from "@t3tools/contracts";
 import {
   createOrchestrationV2TurnItemVisibility,
+  sharedForkBoundary,
+  sharedForkExchanges,
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
 import {
@@ -775,6 +777,19 @@ export interface ProjectionStoreV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, ProjectionStoreV2Error>;
+
+  readonly getSharedForkUpdates: (
+    thread: OrchestrationV2AppThread,
+    runs: readonly OrchestrationV2Run[],
+  ) => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+      readonly question: string;
+      readonly answer: string;
+    }>,
+    ProjectionStoreV2Error
+  >;
 
   readonly getForkSourceRunIds: (
     threadId: ThreadId,
@@ -1656,6 +1671,7 @@ const shellIndexLineage = (row: {
   readonly parent_thread_id: string | null;
   readonly root_thread_id: string;
   readonly side_chat: number | null;
+  readonly shared_fork: string | null;
 }): OrchestrationV2ThreadShell["lineage"] => ({
   parentThreadId: row.parent_thread_id === null ? null : ThreadId.make(row.parent_thread_id),
   relationshipToParent:
@@ -1663,6 +1679,13 @@ const shellIndexLineage = (row: {
       ? row.relationship_to_parent
       : null,
   rootThreadId: ThreadId.make(row.root_thread_id),
+  ...(row.shared_fork === null
+    ? {}
+    : {
+        sharedFork: JSON.parse(row.shared_fork) as NonNullable<
+          OrchestrationV2ThreadShell["lineage"]["sharedFork"]
+        >,
+      }),
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
 });
 
@@ -3157,7 +3180,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = ${keepRecordedRunOutput(
                   keepRecordedRunField(
                     keepRecordedRunField(
-                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                      keepRecordedRunField(
+                        keepRecordedRunField(sql`excluded.payload_json`, "$.sharedForkRunIds"),
+                        "$.delegatedCompletion",
+                      ),
                       "$.restartCancelledBackgroundWork",
                     ),
                     "$.explicitQueue",
@@ -9007,6 +9033,61 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError(controlReadError(threadId)),
       );
 
+    const getSharedForkUpdates: ProjectionStoreV2Shape["getSharedForkUpdates"] = (thread, runs) =>
+      sql
+        .withTransaction(
+          Effect.gen(function* () {
+            const link = thread.lineage.sharedFork;
+            if (!link) return [];
+            // A failed or rewound turn cannot acknowledge delivery. Track exact ids, not a
+            // timestamp: two peers can finish together or in a different order from their starts.
+            const seen = new Set(
+              runs.flatMap((run) =>
+                run.status === "completed" ? (run.sharedForkRunIds ?? []) : [],
+              ),
+            );
+            const peers = yield* sql<{ thread_id: ThreadId; run_id: RunId }>`
+          SELECT peer.thread_id, r.run_id
+          FROM orchestration_v2_projection_threads AS peer
+          JOIN orchestration_v2_projection_runs AS r ON r.thread_id = peer.thread_id
+          WHERE peer.project_id = ${thread.projectId} AND peer.thread_id <> ${thread.id}
+            AND peer.deleted_at IS NULL AND peer.archived_at IS NULL
+            AND json_extract(peer.payload_json, '$.lineage.sharedFork.groupId') = ${link.groupId}
+            AND r.status = 'completed'
+            AND r.ordinal > json_extract(peer.payload_json, '$.lineage.sharedFork.afterOrdinal')
+          ORDER BY r.completed_at, r.run_id
+        `;
+            const pending = peers.filter((row) => !seen.has(row.run_id));
+            const updates = new Map<
+              RunId,
+              { threadId: ThreadId; runId: RunId; question: string; answer: string }
+            >();
+            for (const [threadId, rows] of Map.groupBy(pending, (row) => row.thread_id)) {
+              const runIds = rows.map((row) => row.run_id);
+              const peer = yield* readCanonicalProjection(
+                threadId,
+                undefined,
+                ["runs", "turnItems"],
+                {
+                  runIds,
+                  turnItemRunIds: runIds,
+                  turnItemTypes: ["user_message", "assistant_message"],
+                },
+              );
+              const boundary = sharedForkBoundary(thread.lineage, peer.thread.lineage, threadId);
+              if (boundary === null) continue;
+              for (const pair of sharedForkExchanges(peer.runs, peer.turnItems, boundary)) {
+                updates.set(pair.runId, { threadId, ...pair });
+              }
+            }
+            return pending.flatMap(({ run_id }) => {
+              const update = updates.get(run_id);
+              return update ? [update] : [];
+            });
+          }),
+        )
+        .pipe(Effect.mapError(controlReadError(thread.id)));
+
     const getRunProviderRecords: ProjectionStoreV2Shape["getRunProviderRecords"] = Effect.fn(
       "ProjectionStore.getRunProviderRecords",
     )(
@@ -12737,6 +12818,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
         readonly side_chat: number | null;
+        readonly shared_fork: string | null;
         readonly delegated_from_environment_id: string | null;
         readonly delegated_from_thread_id: string | null;
         readonly delegated_from_title: string | null;
@@ -12755,6 +12837,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
           ${indexedField("$.lineage.rootThreadId")} AS root_thread_id,
           ${indexedField("$.lineage.sideChat")} AS side_chat,
+          ${indexedField("$.lineage.sharedFork")} AS shared_fork,
           ${indexedField("$.delegatedFrom.environmentId")} AS delegated_from_environment_id,
           ${indexedField("$.delegatedFrom.threadId")} AS delegated_from_thread_id,
           ${indexedField("$.delegatedFrom.title")} AS delegated_from_title,
@@ -12824,6 +12907,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
         readonly side_chat: number | null;
+        readonly shared_fork: string | null;
         readonly workflow_step: number | null;
         readonly delegated_from_environment_id: string | null;
         readonly delegated_from_thread_id: string | null;
@@ -12841,6 +12925,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           json_extract(t.payload_json, '$.lineage.parentThreadId') AS parent_thread_id,
           json_extract(t.payload_json, '$.lineage.rootThreadId') AS root_thread_id,
           json_extract(t.payload_json, '$.lineage.sideChat') AS side_chat,
+          json_extract(t.payload_json, '$.lineage.sharedFork') AS shared_fork,
           json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step,
           json_extract(t.payload_json, '$.delegatedFrom.environmentId') AS delegated_from_environment_id,
           json_extract(t.payload_json, '$.delegatedFrom.threadId') AS delegated_from_thread_id,
@@ -13081,6 +13166,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getTurnItem: readOnReader(getTurnItem),
       getMessagesById: readOnReader(getMessagesById),
       getForkSourceRunIds: readOnReader(getForkSourceRunIds),
+      getSharedForkUpdates: readOnReader(getSharedForkUpdates),
       getThreadRecords: (threadId, fields, filter) =>
         getThreadRecords(threadId, fields, filter).pipe(NodeSqliteClient.readOnly),
       getRuntimeRequest: readOnReader(getRuntimeRequest),

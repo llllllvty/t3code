@@ -6,7 +6,7 @@ import type {
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { CheckIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, FolderIcon, FolderPlusIcon, SettingsIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -241,6 +241,7 @@ export function SidebarProjectScopeMenu({
       <ComboboxTrigger
         render={
           <SidebarHeaderIconButton
+            className="min-w-0 w-auto shrink gap-1.5 px-2 text-xs"
             label={
               scopedProjectGroups.length > 0
                 ? gt`Projects: ${{
@@ -251,37 +252,15 @@ export function SidebarProjectScopeMenu({
           />
         }
       >
-        {scopedProjectGroups.length > 1 ? (
-          <span className="flex shrink-0">
-            {scopedProjectGroups.slice(0, 2).map((project, index) => (
-              <span
-                key={project.projectKey}
-                className={
-                  index === 0 ? "flex" : "-ml-1 flex rounded-[25%] bg-sidebar ring-2 ring-sidebar"
-                }
-              >
-                <ProjectFavicon
-                  project={project}
-                  fallbackProjects={groupIconFallbacks(project.memberProjects, project)}
-                  className="size-3.5"
-                />
-              </span>
-            ))}
-          </span>
-        ) : scopedProjectGroups[0] ? (
-          <span className="flex shrink-0">
-            <ProjectFavicon
-              project={scopedProjectGroups[0]}
-              fallbackProjects={groupIconFallbacks(
-                scopedProjectGroups[0].memberProjects,
-                scopedProjectGroups[0],
-              )}
-              className="size-4"
-            />
-          </span>
-        ) : (
-          <FolderIcon className="size-4" />
-        )}
+        <FolderIcon className="size-4 shrink-0" />
+        <span className="truncate">
+          {scopedProjectGroups.length === 0
+            ? "All projects"
+            : scopedProjectGroups.length === 1
+              ? `Project · ${scopedProjectGroups[0]?.displayName}`
+              : `${scopedProjectGroups.length} projects`}
+        </span>
+        <ChevronDownIcon className="size-3 shrink-0" />
       </ComboboxTrigger>
       {/* Refocusing the trigger after a pointer close shows its focus ring and opens its tooltip. */}
       <ComboboxPopup

@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2AppThreadLineage,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
@@ -152,4 +153,60 @@ const ANSWER_OPENER_RE =
 export function looksLikeInterimNarration(text: string): boolean {
   const trimmed = text.trim();
   return INTERIM_NARRATION_START_RE.test(trimmed) && !ANSWER_OPENER_RE.test(trimmed);
+}
+
+/** Shared forks exchange original question/answer pairs only. Never relay tool output,
+ * partial answers or context received from another thread. */
+export function sharedForkExchanges(
+  runs: readonly Pick<OrchestrationV2Run, "id" | "status" | "ordinal" | "userMessageId">[],
+  items: readonly OrchestrationV2TurnItem[],
+  afterOrdinal: number,
+  messages: readonly { id: string; text: string }[] = [],
+) {
+  const bodies = new Map(messages.map((m) => [m.id, m.text]));
+  const questions = new Map<string, string>();
+  const answers = new Map<string, string>();
+  for (const item of items) {
+    if (item.type !== "user_message" && item.type !== "assistant_message") continue;
+    const text = item.textOmitted ? bodies.get(item.messageId) : item.text;
+    if (text === undefined) continue;
+    if (item.type === "user_message") {
+      if (
+        item.createdBy === "user" &&
+        !item.senderThreadId &&
+        !item.scheduledTaskId &&
+        !item.idleCompaction
+      ) {
+        questions.set(item.messageId, text);
+      }
+    } else if (
+      item.runId &&
+      item.status === "completed" &&
+      !item.streaming &&
+      !item.delivery &&
+      (!item.phase || item.phase === "final_answer") &&
+      text.trim()
+    ) {
+      answers.set(item.runId, text);
+    }
+  }
+  return runs.flatMap((run) => {
+    if (run.ordinal <= afterOrdinal || run.status !== "completed") return [];
+    const question = questions.get(run.userMessageId);
+    const answer = answers.get(run.id);
+    return question !== undefined && answer ? [{ runId: run.id, question, answer }] : [];
+  });
+}
+
+export function sharedForkBoundary(
+  target: OrchestrationV2AppThreadLineage,
+  peer: OrchestrationV2AppThreadLineage,
+  peerId: string,
+) {
+  const link = target.sharedFork;
+  if (!link || !peer.sharedFork || peer.sharedFork.groupId !== link.groupId) return null;
+  return Math.max(
+    peer.sharedFork.afterOrdinal,
+    target.parentThreadId === peerId ? (link.parentThroughOrdinal ?? 0) : 0,
+  );
 }

@@ -17,6 +17,7 @@ import { GitForkIcon, ReplyIcon } from "lucide-react";
 import { captureAssistantMessageOpening } from "~/lib/assistantTextSelection";
 import { responseContextRecord } from "~/lib/composerContextRecords";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
@@ -175,31 +176,51 @@ function AssistantForkButton({
   if (!canFork || onForkFromRun === undefined || projectedItem.item.runId === null) return null;
   const runId = projectedItem.item.runId;
 
+  const fork = (shared: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    void onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId, shared }).finally(
+      () => setBusy(false),
+    );
+  };
   return (
-    <SharedTooltipTrigger
-      render={
-        <Button
-          type="button"
-          size="xs"
-          variant="ghost"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            void onForkFromRun({ sourceThreadId: projectedItem.sourceThreadId, runId }).finally(
-              () => setBusy(false),
-            );
-          }}
-          aria-label={gt`Fork from this response`}
-        />
-      }
-      label={
-        <>
-          <T>Fork from this response</T>
-        </>
-      }
-    >
-      <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
-    </SharedTooltipTrigger>
+    <Menu>
+      <MenuTrigger
+        render={
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            disabled={busy}
+            aria-label={gt`Fork from this response`}
+          />
+        }
+      >
+        <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
+        Fork
+      </MenuTrigger>
+      <MenuPopup align="start" className="w-72">
+        <MenuItem onClick={() => fork(false)}>
+          <div>
+            Fork
+            <p className="text-xs whitespace-normal text-muted-foreground">
+              Continue independently from this response.
+            </p>
+          </div>
+        </MenuItem>
+        {ctx.threadRef?.threadId === projectedItem.sourceThreadId && (
+          <MenuItem onClick={() => fork(true)}>
+            <div>
+              Shared Fork
+              <p className="text-xs whitespace-normal text-muted-foreground">
+                Share new questions and final replies both ways. Each agent reads updates on its
+                next turn.
+              </p>
+            </div>
+          </MenuItem>
+        )}
+      </MenuPopup>
+    </Menu>
   );
 }
 

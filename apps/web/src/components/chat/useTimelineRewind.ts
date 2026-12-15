@@ -188,6 +188,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
   const onForkFromRun = async (input: {
     readonly sourceThreadId: ThreadId;
     readonly runId: RunId;
+    readonly shared?: boolean;
   }) => {
     if (!activeThread || activeEnvironmentUnavailable) return;
     const sourcePathname = (router.state.resolvedLocation ?? router.state.location).pathname;
@@ -199,7 +200,10 @@ export function useTimelineRewind(input: TimelineRewindInput) {
         sourceThreadId: input.sourceThreadId,
         targetThreadId,
         runId: input.runId,
-        title: m(msg`${{ title: activeThread.title }} fork`),
+        ...(input.shared ? { shared: true } : {}),
+        title: input.shared
+          ? `${activeThread.title} · Shared fork`
+          : m(msg`${{ title: activeThread.title }} fork`),
       },
     });
     if (result._tag === "Failure") {

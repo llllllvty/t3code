@@ -16,7 +16,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, FolderIcon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -40,7 +40,6 @@ import { primaryServerKeybindingsAtom } from "../../state/server";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
-import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -276,7 +275,7 @@ export const ChatHeader = memo(function ChatHeader({
   };
   const projectLabel = activeProject ? (
     <>
-      <ProjectFavicon project={activeProject} className="size-3.5" />
+      <FolderIcon aria-hidden className="size-3.5 shrink-0" />
       <MiddleTruncate
         data-slot="workspace-breadcrumb-text"
         value={activeProjectName ?? ""}

@@ -1200,10 +1200,34 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             ? asLaunchingThread(thread)
             : thread,
         );
-  const routeRowThreadKey =
+  // Search and pinned/attention rows keep direct access to individual forks.
+  const forkRoots = new Map<string, string>();
+  if (!isSearchingThreads) {
+    const roots = new Map(
+      listedThreads
+        .filter((t) => t.id === t.lineage.rootThreadId && !t.archivedAt && !t.deletedAt)
+        .map((t) => [threadShellKey(t), t]),
+    );
+    for (const t of listedThreads) {
+      if (
+        t.lineage.relationshipToParent !== "fork" ||
+        t.lineage.sideChat ||
+        t.lineage.workflowStep ||
+        t.pinnedAt ||
+        t.hasPendingApprovals ||
+        t.hasPendingUserInput
+      )
+        continue;
+      const rootKey = scopedThreadKey(scopeThreadRef(t.environmentId, t.lineage.rootThreadId));
+      if (roots.get(rootKey)?.projectId === t.projectId) forkRoots.set(threadShellKey(t), rootKey);
+    }
+  }
+  const routeAncestorKey =
     routeThreadRef === null
       ? null
       : scopedThreadKey(resolveListedAncestorThreadRef(routeThreadRef, threads));
+  const routeRowThreadKey =
+    routeAncestorKey === null ? null : (forkRoots.get(routeAncestorKey) ?? routeAncestorKey);
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
@@ -1423,7 +1447,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     serverConfigs,
     connectedEnvironmentIds,
     optimisticDrop,
-    threads: listedThreads,
+    threads: forkRoots.size
+      ? listedThreads.filter((t) => !forkRoots.has(threadShellKey(t)))
+      : listedThreads,
     delegatedUnderParent,
     routeRowThreadKey,
     departingThreadKey,

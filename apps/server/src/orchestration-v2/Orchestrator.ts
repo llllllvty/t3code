@@ -15,7 +15,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
+import { isListedThreadLineage, sameThreadGroup, threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
 import {
@@ -6933,8 +6933,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "fork",
       }),
     );
-    // A fork the user sees as its own thread stays with its source's group, and an ungrouped
-    // source joins a new one with it. A side chat does not. The source's lock is held here.
+    // Sharing is independent of sidebar grouping. Only an explicit shared fork joins.
+    const source = sourceProjection.thread;
+    if (
+      command.shared &&
+      (command.sideChat ||
+        !isListedThreadLineage(source.lineage) ||
+        source.delegatedFrom ||
+        sourceRun?.status !== "completed" ||
+        command.createdBy !== "user")
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Shared forks require a completed response in a regular thread.",
+      });
+    }
+    const sharing =
+      command.shared && sourceRun
+        ? (source.lineage.sharedFork ?? {
+            groupId: command.targetThreadId,
+            afterOrdinal: sourceRun.ordinal,
+          })
+        : undefined;
+    // A listed fork stays with its source's sidebar group, or starts one with it.
     const groupsFork =
       command.sideChat !== true &&
       (yield* serverSettings.getSettings.pipe(Effect.orDie)).threadGroupsEnabled;
@@ -6971,15 +6993,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.targetThreadId,
       providerInstanceId: targetThread.providerInstanceId,
       occurredAt: now,
-      payload: targetThread,
+      payload:
+        sharing && sourceRun
+          ? {
+              ...targetThread,
+              lineage: {
+                ...targetThread.lineage,
+                sharedFork: {
+                  groupId: sharing.groupId,
+                  afterOrdinal: 0,
+                  parentThroughOrdinal: sourceRun.ordinal,
+                },
+              },
+            }
+          : targetThread,
     });
-    if (madeGroup !== undefined) {
+    const join = source.lineage.sharedFork ? undefined : sharing;
+    if (madeGroup !== undefined || join) {
       yield* emitEvent({
         type: "thread.tags-updated",
         threadId: sourceProjection.thread.id,
         providerInstanceId: sourceProjection.thread.providerInstanceId,
         occurredAt: now,
-        payload: { ...sourceProjection.thread, group: madeGroup },
+        payload: {
+          ...source,
+          ...(madeGroup ? { group: madeGroup } : {}),
+          ...(join ? { lineage: { ...source.lineage, sharedFork: join } } : {}),
+        },
       });
     }
     yield* emitEvent({

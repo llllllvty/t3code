@@ -80,6 +80,8 @@ import {
   countPreparingComposerImages,
   useComposerSendHeld,
 } from "./chat/preparingComposerImages";
+import { ForkNavigation } from "./chat/ForkNavigation";
+import { SharedForkUpdates } from "./chat/SharedForkUpdates";
 import { ComposerUsageMeter } from "./chat/ComposerUsageMeter";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
@@ -927,6 +929,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [isWorkspaceFileDragActive, view]);
   const prefersPlanSidebarSheet = useRightPanelSheetLayout();
   const isMobileViewport = useMediaQuery("max-sm");
+  const compactForks = useMediaQuery("max-lg");
   // Focusing the composer without a tap raises the on-screen keyboard on touch devices.
   const isCoarsePointer = useMediaQuery({ pointer: "coarse" });
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
@@ -4018,6 +4021,14 @@ export default function ChatView(props: ChatViewProps) {
   } = activeThread;
   const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
 
+  const forkNavigation = !embedded && !rightPanelMaximized && isServerThread && (
+    <ForkNavigation
+      environmentId={environmentId}
+      threadId={activeThread.id}
+      compact={compactForks}
+      onOpen={onOpenRelatedThreadStable}
+    />
+  );
   const content = (
     <div
       ref={setWorkspaceLayoutElement}
@@ -4027,6 +4038,7 @@ export default function ChatView(props: ChatViewProps) {
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
+      {!compactForks && forkNavigation}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
@@ -4090,6 +4102,7 @@ export default function ChatView(props: ChatViewProps) {
             />
           </header>
         )}
+        {compactForks && forkNavigation}
 
         <div className="relative flex min-h-0 min-w-0 flex-1">
           <ThreadFindCanvas
@@ -4318,6 +4331,13 @@ export default function ChatView(props: ChatViewProps) {
                         : undefined
                     }
                   >
+                    {!embedded && serverProjection?.thread.lineage.sharedFork && (
+                      <SharedForkUpdates
+                        key={routeThreadKey}
+                        environmentId={environmentId}
+                        thread={serverProjection.thread}
+                      />
+                    )}
                     <ChildThreadApprovals threadRef={activeThreadRef} />
                     <div className="relative">
                       <ComposerSurface.Shell contextRow={showComposerContextStrip}>

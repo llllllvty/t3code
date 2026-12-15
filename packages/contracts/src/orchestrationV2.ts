@@ -247,6 +247,14 @@ export const OrchestrationV2AppThreadLineage = Schema.Struct({
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   rootThreadId: ThreadId,
   sideChat: Schema.optional(Schema.Boolean),
+  /** Only explicit shared forks join. The source keeps its earlier history private. */
+  sharedFork: Schema.optionalKey(
+    Schema.Struct({
+      groupId: ThreadId,
+      afterOrdinal: NonNegativeInt,
+      parentThroughOrdinal: Schema.optionalKey(NonNegativeInt),
+    }),
+  ),
   /** An agent step of a workflow run, which the thread's `workflowRun` names. */
   workflowStep: Schema.optional(Schema.Boolean),
 });
@@ -935,6 +943,8 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
 export const OrchestrationV2Run = Schema.Struct({
+  /** Peer responses included in this run's prompt, never copied into its user message. */
+  sharedForkRunIds: Schema.optionalKey(Schema.Array(RunId)),
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,
@@ -4008,6 +4018,7 @@ export const OrchestrationV2Command = Schema.Union([
     sourcePoint: OrchestrationV2ThreadForkSourcePoint,
     title: Schema.optional(TrimmedNonEmptyString),
     sideChat: Schema.optional(Schema.Boolean),
+    shared: Schema.optionalKey(Schema.Boolean),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({
