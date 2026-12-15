@@ -1818,7 +1818,9 @@ export default function ChatView(props: ChatViewProps) {
     runlessWorkStartedAt,
   });
   const usageThread =
-    activeProviderThread?.providerInstanceId === activeProviderInstanceId ? activeProviderThread : null;
+    activeProviderThread?.providerInstanceId === activeProviderInstanceId
+      ? activeProviderThread
+      : null;
   const activeContextWindow = deriveLatestContextWindowSnapshot(
     serverVisibleTurnItems ?? [],
     activeThreadLiveTokenUsage,
@@ -4440,7 +4442,8 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 usageMeter={
                                   <ComposerUsageMeter
-                                    key={activeThreadKey ?? "draft"}
+                                    key={`usage:${activeThreadKey ?? "draft"}`}
+                                    environmentId={environmentId}
                                     threadRef={routeThreadDetailRef}
                                     runId={phase === "running" ? activeRunningTurnId : null}
                                     providerInstanceId={activeProviderInstanceId}

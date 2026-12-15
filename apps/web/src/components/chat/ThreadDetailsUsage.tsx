@@ -289,7 +289,7 @@ export function ThreadDetailsUsage({
 }
 
 /** Limits that need T3 to read the agent's sign-in, which the user has not allowed yet. */
-function UsageAccessRow({
+export function UsageAccessRow({
   environmentId,
   instanceId,
   providers,

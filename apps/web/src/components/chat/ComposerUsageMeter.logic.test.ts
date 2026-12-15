@@ -1,7 +1,12 @@
 import { ProviderThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { cacheReading, estimateOutputTokens } from "./ComposerUsageMeter.logic";
+import {
+  cacheReading,
+  estimateOutputTokens,
+  runOutputTokens,
+  outputRateSampler,
+} from "./ComposerUsageMeter.logic";
 
 describe("composer usage", () => {
   const thread = ProviderThreadId.make("active");
@@ -45,5 +50,31 @@ describe("composer usage", () => {
   it("estimates only the supplied output delta", () => {
     expect(estimateOutputTokens("")).toBe(0);
     expect(estimateOutputTokens("abcd中文")).toBe(3);
+  });
+
+  it("tracks short messages between tool calls and excludes other runs and tool logs", () => {
+    const item = { runId: "active", type: "assistant_message", text: "abcd中文" };
+    expect(
+      runOutputTokens(
+        [
+          { item },
+          { item: { ...item, type: "reasoning" } },
+          { item: { ...item, runId: "old" } },
+          { item: { ...item, type: "command_execution" } },
+          { item: { runId: "active", type: "proposed_plan", markdown: "abcd" } },
+        ],
+        "active",
+      ),
+    ).toBe(7);
+  });
+
+  it("starts with a baseline, decays during tools and resumes on new output", () => {
+    const sample = outputRateSampler();
+    expect(sample(0, 500)).toBe(0);
+    expect(sample(1000, 530)).toBe(30);
+    expect(sample(2000, 530)).toBe(15);
+    expect(sample(6000, 530)).toBe(0);
+    expect(sample(7000, 550)).toBe(4);
+    expect(sample(8000, 100)).toBe(0);
   });
 });

@@ -37,3 +37,37 @@ export function estimateOutputTokens(delta: string) {
   for (const character of delta) tokens += character.charCodeAt(0) < 128 ? 0.25 : 1;
   return tokens;
 }
+
+type OutputItem = {
+  runId: string | null;
+  type: string;
+  text?: string | undefined;
+  markdown?: string | undefined;
+};
+
+// Keep completed messages and plans across tool calls. Tool output is not model output.
+export function runOutputTokens(rows: readonly { item: OutputItem }[], runId: string) {
+  let tokens = 0;
+  for (const { item } of rows) {
+    if (item.runId !== runId) continue;
+    if (item.type === "assistant_message" || item.type === "reasoning") {
+      tokens += estimateOutputTokens(item.text ?? "");
+    } else if (item.type === "proposed_plan") {
+      tokens += estimateOutputTokens(item.markdown ?? "");
+    }
+  }
+  return tokens;
+}
+
+export function outputRateSampler() {
+  const samples: { time: number; tokens: number }[] = [];
+  return (time: number, tokens: number) => {
+    samples.push({ time, tokens });
+    while (samples.length > 2 && samples[1]!.time <= time - 5000) samples.shift();
+    const first = samples[0]!;
+    const elapsed = time - first.time;
+    return elapsed > 0
+      ? Math.max(0, Math.round((10000 * (tokens - first.tokens)) / elapsed) / 10)
+      : 0;
+  };
+}
