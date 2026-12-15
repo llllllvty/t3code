@@ -2855,3 +2855,41 @@ it("restores timeline minimap interactivity after mouse release in a thread pop-
     expect(rail.className).toContain("pointer-events-auto");
   });
 });
+
+it("shows verbose provider summaries once in the main chat without opening tool details", async () => {
+  setup();
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, conversationSteps: "verbose" });
+  try {
+    const runId = RunId.make("active");
+    const summary = "Checking which files need an update.";
+    await using screen = await renderTimeline(
+      [
+        message("Review the files.", { runId }, "prompt"),
+        work("summary", {
+          runId,
+          label: "Thinking",
+          tone: "thinking",
+          itemType: "reasoning",
+          detail: summary,
+          toolLifecycleStatus: "completed",
+        }),
+        work("tool", {
+          runId,
+          label: "Read project files",
+          tone: "tool",
+          itemType: "dynamic_tool",
+          toolLifecycleStatus: "inProgress",
+        }),
+      ],
+      {
+        isWorking: true,
+        runningRunId: runId,
+        latestRun: { runId, status: "running", startedAt: CREATED_AT, completedAt: null },
+      },
+    );
+    await expect.element(page.getByText(summary, { exact: true })).toBeVisible();
+    expect(screen.text().split(summary)).toHaveLength(2);
+  } finally {
+    __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  }
+});

@@ -652,6 +652,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     }
   }
 
+  const verboseSteps = useClientSettings((settings) => settings.conversationSteps === "verbose");
   const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
@@ -771,6 +772,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
+    verboseSteps,
     isWorking,
     runlessWorkActive,
     activeTurnStartedAt,

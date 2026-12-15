@@ -346,7 +346,7 @@ export function AppearanceSettingsPanel() {
         <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("conversation-steps")}
-          description={gt`Verbose expands live steps and reasoning summaries shared by the provider.`}
+          description={gt`Verbose shows tool activity and provider reasoning summaries in the main conversation.`}
           control={
             <div
               role="group"

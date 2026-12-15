@@ -37,6 +37,48 @@ import {
 } from "./MessagesTimeline.logic";
 
 describe("deriveMessagesTimelineRows", () => {
+  it("renders verbose provider summaries and tools once in conversation order as text streams", () => {
+    const source = makeStreamingWorkTimelineFixture("reasoning");
+    const input = (text: string, verboseSteps: boolean) => ({
+      timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: withStreamedText(
+          source.visibleTurnItems,
+          source.streamingItemId,
+          text,
+          source.time(20),
+        ),
+        optimisticMessages: [],
+      }),
+      latestRun: {
+        runId: source.runId,
+        status: "running" as const,
+        startedAt: source.time(5),
+        completedAt: null,
+      },
+      runningRunId: source.runId,
+      isWorking: true,
+      activeTurnStartedAt: source.time(5),
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+      verboseSteps,
+    });
+    let state = deriveMessagesTimelineRowsWithState(input("Checking", false));
+    expect(state.rows.some((row) => row.kind === "work-live")).toBe(true);
+    for (const text of ["Checking", "Checking the project"]) {
+      state = deriveMessagesTimelineRowsWithState(input(text, true), state);
+      const work = state.rows.filter(
+        (row) => row.kind === "work" && row.groupedEntries[0]?.runId === source.runId,
+      );
+      expect(
+        work.map((row) => row.kind === "work" && row.groupedEntries.map((entry) => entry.itemType)),
+      ).toEqual([["dynamic_tool"], ["reasoning"]]);
+      expect(work[1]).toMatchObject({
+        isExpandedToolGroup: true,
+        groupedEntries: [{ detail: text }],
+      });
+      expect(state.rows.some((row) => row.kind === "work-live")).toBe(false);
+    }
+  });
   it.each(["waiting"] as const)(
     "groups approval and user-input requests with commands without expanding them when %s",
     (status) => {

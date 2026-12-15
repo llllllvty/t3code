@@ -1895,6 +1895,7 @@ export function deriveMessagesTimelineRows(
     subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input"> | undefined;
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
+    verboseSteps?: boolean;
     isWorking: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
@@ -2102,6 +2103,7 @@ export function deriveMessagesTimelineRows(
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (
+    !input.verboseSteps &&
     input.isWorking &&
     workingAgents?.expanded !== false &&
     (unsettledRunId !== null || runlessWorkActive)
@@ -2469,7 +2471,7 @@ export function deriveMessagesTimelineRows(
       }
       const groupedEntries = [timelineEntry.entry];
       let cursor = index + 1;
-      if (!standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
+      if (!input.verboseSteps && !standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
         while (cursor < timelineEntries.length) {
           const nextEntry = timelineEntries[cursor];
           if (
@@ -2513,7 +2515,18 @@ export function deriveMessagesTimelineRows(
       );
       if (visibleGroupedEntries.length > 0) {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
-        if (activeInProgressToolEntries.length > 0) {
+        if (input.verboseSteps) {
+          // Each visible step has its own stable timeline row. Reasoning uses the full
+          // streaming trace renderer, so it never also appears in a live preview.
+          nextRows.push({
+            kind: "work",
+            id: timelineEntry.id,
+            createdAt: timelineEntry.createdAt,
+            groupedEntries: visibleGroupedEntries,
+            isExpandedToolGroup: timelineEntry.entry.itemType === "reasoning",
+          });
+          hasActivityRow ||= activeInProgressToolEntries.length > 0;
+        } else if (activeInProgressToolEntries.length > 0) {
           const groupId = workGroupId(timelineEntry.id);
           const expanded = input.expandedWorkGroupIds?.has(groupId) ?? false;
           const latestActiveToolEntry = activeInProgressToolEntries.at(-1)!;
@@ -3115,22 +3128,21 @@ function replaceStreamingMessageRows(
       const proposedPlan = plans.get(row.id);
       return proposedPlan ? { ...row, proposedPlan } : row;
     }
-    if (row.kind === "work-live") {
+    if (row.kind === "work-live" || row.kind === "work") {
       const groupedEntries = patchGroup(row.groupedEntries);
       if (groupedEntries === row.groupedEntries) return row;
-      for (const entry of groupedEntries) {
-        if (thoughts.has(entry.id)) patchedLiveThoughtIds.add(entry.id);
+      if (row.kind === "work-live" || (input.verboseSteps && row.isExpandedToolGroup)) {
+        for (const entry of groupedEntries) {
+          if (thoughts.has(entry.id)) patchedLiveThoughtIds.add(entry.id);
+        }
       }
+      if (row.kind === "work") return { ...row, groupedEntries };
       return {
         ...row,
         entry: patchThought(row.entry),
         groupedEntries,
         ...(row.thought ? { thought: patchThought(row.thought) } : {}),
       };
-    }
-    if (row.kind === "work") {
-      const groupedEntries = patchGroup(row.groupedEntries);
-      return groupedEntries === row.groupedEntries ? row : { ...row, groupedEntries };
     }
     if (row.kind !== "message" && row.kind !== "assistant-meta") return row;
     const entry = replacements.get(row.message);
@@ -3142,7 +3154,7 @@ function replaceStreamingMessageRows(
         }
       : row;
   });
-  // Only a live row holds thinking without deriving a label from its text. Settled
+  // Live previews and standalone verbose traces have no derived text label. Settled
   // groups, folded turns, and work toggles summarize it, so they need the full rebuild.
   for (const id of thoughts.keys()) if (!patchedLiveThoughtIds.has(id)) return null;
   return rows;

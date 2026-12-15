@@ -1,38 +1,23 @@
 import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
-import { makeStreamingTimelineFixture } from "../../test-fixtures";
-import { ProgressCard, recentActivity, progressStatus } from "./ConversationProgress";
+import { ProgressCard, progressStatus } from "./ConversationProgress";
 
-it("shows only current local steps and provider summaries, newest first", () => {
-  const { visibleTurnItems, base, runId } = makeStreamingTimelineFixture();
-  const thought = {
-    ...visibleTurnItems[0]!,
-    item: {
-      ...base("summary", runId, 9),
-      type: "reasoning" as const,
-      text: "Checking the build",
-      streaming: true,
-    },
-  };
-  const command = {
-    ...thought,
-    item: {
-      ...base("cmd", runId, 10),
-      type: "command_execution" as const,
-      input: "pnpm test",
-      exitCode: 1,
-    },
-  };
-  const activity = recentActivity(
-    [...visibleTurnItems, thought, command, { ...thought, visibility: "inherited" }],
-    runId,
+it("shows a task without adding an empty disclosure or a duplicate title", async () => {
+  await using _screen = await render(
+    <ProgressCard
+      label="Codex"
+      title="Review patch"
+      status="running"
+      verbose
+      steps={[]}
+      error={false}
+      onOpen={undefined}
+    />,
   );
-  expect(activity.map(({ status, text }) => [status, text])).toEqual([
-    ["failed", "pnpm"],
-    ["completed", "Checking the build"],
-    ["completed", "read_file"],
-  ]);
+  expect(document.body.textContent?.match(/Review patch/g)).toHaveLength(1);
+  expect(document.querySelector("button[aria-expanded]")).toBeNull();
+  expect(document.body.textContent).not.toContain("Recent activity");
 });
 
 it.each([true, false])(
@@ -47,19 +32,10 @@ it.each([true, false])(
           verbose={verbose}
           onOpen={onOpen}
           error={false}
-          detail="Implementation"
-          progress=""
+          title="Implementation"
           steps={[
-            { id: "a", text: "Plan", status: "completed" },
+            { id: "a", text: "Plan " + "x".repeat(100), status: "completed" },
             { id: "b", text: "Implement", status: "running" },
-          ]}
-          activity={[
-            {
-              id: "s",
-              reasoning: true,
-              status: "running",
-              text: "Reviewing tests " + "x".repeat(100),
-            },
           ]}
         />
       </div>,
@@ -69,11 +45,11 @@ it.each([true, false])(
     const content = () => document.body.textContent ?? "";
     expect(content()).toContain("Needs approval");
     expect(content()).toContain("1/2");
-    expect(content().includes("Reviewing tests")).toBe(verbose);
+    expect(content().includes("Plan ")).toBe(verbose);
     await act(async () =>
       document.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click(),
     );
-    expect(content().includes("Reviewing tests")).toBe(!verbose);
+    expect(content().includes("Plan ")).toBe(!verbose);
     expect(panel.scrollWidth).toBe(panel.clientWidth);
     await act(async () =>
       document
