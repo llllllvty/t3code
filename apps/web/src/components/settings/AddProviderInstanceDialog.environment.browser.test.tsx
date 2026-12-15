@@ -135,6 +135,51 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("adds an isolated gateway with a protected key and the requested model", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Custom Gateway");
+    await type('input[type="url"]', "https://gateway.example.test/v1/");
+    await type('input[type="password"]', "synthetic-gateway-key");
+    await type('input[placeholder="gpt-5.4"]', "test-model");
+    await click("Add gateway");
+    expect(settingsHooks.mutate).toHaveBeenCalledTimes(1);
+    const created = settingsHooks.mutate.mock.calls[0]![0];
+    expect(created).toMatchObject({
+      operation: "create",
+      instanceId: "codex_custom_gateway",
+      instance: {
+        driver: "codex",
+        displayName: "Custom Gateway",
+        config: {
+          shadowHomePath: expect.stringMatching(/^~\/\.codex-t3\//),
+          customModels: ["test-model"],
+          launchArgs: expect.stringContaining('base_url="https://gateway.example.test/v1"'),
+        },
+        environment: [
+          { name: "T3_CODEX_GATEWAY_API_KEY", sensitive: true, value: "synthetic-gateway-key" },
+        ],
+      },
+    });
+    expect(JSON.stringify(created.instance.config)).not.toContain("synthetic-gateway-key");
+  });
+
+  it("rejects unsafe addresses and model argument injection before saving", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Custom Gateway");
+    await type('input[type="password"]', "synthetic");
+    await type('input[placeholder="gpt-5.4"]', "model");
+    await type('input[type="url"]', "https://gateway.example.test/v1?key=bad");
+    expect(button("Test connection").disabled).toBe(true);
+    expect(button("Add gateway").disabled).toBe(true);
+    await type('input[type="url"]', "http://localhost:8080/v1");
+    expect(button("Add gateway").disabled).toBe(false);
+    await type('input[placeholder="gpt-5.4"]', "abc' -c bad");
+    expect(button("Add gateway").disabled).toBe(true);
+    expect(settingsHooks.mutate).not.toHaveBeenCalled();
+  });
+
   it("creates a private Codex login before asking for an API key on the selected host", async () => {
     setup();
     await using _screen = await render(dialog());

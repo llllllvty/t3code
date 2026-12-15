@@ -60,6 +60,7 @@ import { AddProviderInstanceWizardSteps } from "./AddProviderInstanceWizardSteps
 import { AcpRegistrySearchStep, useAcpRegistrySearch } from "./AcpRegistrySearchStep";
 import { ProviderWizardAuthenticationStep } from "./ProviderWizardAuthenticationStep";
 import { resolveOfficialAcpRegistryIconUrl } from "./AcpRegistryIcon";
+import { CodexGateway, gatewayKeyName } from "./CodexGateway";
 import { AddManagedCodexAccountDialog } from "./CodexSetupSection";
 import { MultipleAccountsNote } from "./MultipleAccountsNote";
 import { ProviderEnvironmentSection } from "./ProviderInstanceCard";
@@ -173,6 +174,7 @@ export function AddProviderInstanceDialog({
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
 
   const [wizardStep, setWizardStep] = useState(0);
+  const [addingGateway, setAddingGateway] = useState(false);
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
@@ -412,7 +414,15 @@ export function AddProviderInstanceDialog({
       ...(hasConfig ? { config } : {}),
       ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
     };
-    const brandedId = ProviderInstanceId.make(instanceId);
+    await saveInstance(ProviderInstanceId.make(instanceId), nextInstance, next);
+  };
+
+  const saveInstance = async (
+    brandedId: ProviderInstanceId,
+    nextInstance: ProviderInstanceConfig,
+    next: "done" | "signIn" | "apiKey" = "done",
+  ) => {
+    if (isSaving || !readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     setIsSaving(true);
     const result = await persistProviderInstance({
       operation: "create",
@@ -442,7 +452,7 @@ export function AddProviderInstanceDialog({
     toastManager.add({
       type: "success",
       title: gt`Provider instance added`,
-      description: gt`${{ provider: driverOption.label }} instance '${{ instanceId }}' was added.`,
+      description: gt`${{ provider: driverOption.label }} instance '${{ instanceId: brandedId }}' was added.`,
     });
     onOpenChange(false);
   };
@@ -453,6 +463,28 @@ export function AddProviderInstanceDialog({
     if (isAcpRegistry) void handleSave();
     else navigateToStep(wizardStep + 1);
   };
+
+  const canAddGateway =
+    driver === "codex" &&
+    canManageProviders &&
+    !driverLocks?.wholeEnvironment &&
+    !driverLocks?.environmentNames.has(gatewayKeyName) &&
+    !["setupMode", "shadowHomePath", "launchArgs", "customModels"].some((key) =>
+      driverLocks?.configKeys.has(key),
+    );
+  if (addingGateway && canAddGateway && open) {
+    return (
+      <CodexGateway
+        environmentId={environmentId}
+        environmentLabel={environmentLabel}
+        existingIds={new Set([...existingIds, ...Object.keys(settings.textGenerators ?? {})])}
+        saving={isSaving}
+        onClose={() => onOpenChange(false)}
+        onBack={() => setAddingGateway(false)}
+        onSave={saveInstance}
+      />
+    );
+  }
 
   if (addingChatGptAccount) {
     return (
@@ -518,6 +550,17 @@ export function AddProviderInstanceDialog({
                   onValueChange={selectDriver}
                   aria-labelledby="add-instance-driver-label"
                 />
+                {canAddGateway && wizardStep === 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="w-fit"
+                    disabled={isSaving}
+                    onClick={() => setAddingGateway(true)}
+                  >
+                    <T>Custom Gateway</T>
+                  </Button>
+                )}
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
                 {driver === "codex" &&
                 wizardStep === 0 &&
@@ -531,7 +574,7 @@ export function AddProviderInstanceDialog({
                     disabled={isSaving || !canManageProviders || instanceIdError !== null}
                     onClick={() => void handleSave("apiKey")}
                   >
-                    Add separate API key provider
+                    <T>Add separate API key provider</T>
                   </Button>
                 ) : null}
                 {offerChatGptAccount &&
