@@ -545,8 +545,14 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
       {activity}
+      <WorkChevron expanded={row.expanded === true} />
     </button>
   );
+}
+
+function WorkChevron({ expanded }: { expanded: boolean }) {
+  const Icon = expanded ? ChevronDownIcon : ChevronRightIcon;
+  return <Icon aria-hidden="true" className="ml-1 size-3.5 shrink-0 text-icon-muted" />;
 }
 
 function LiveActivityRow({
@@ -740,37 +746,40 @@ export function LiveWorkEntryTimelineRow({
           wrapLabel
         />
       ) : null}
-      <LiveActivityRow
-        label={
-          thoughtIsStatus ? (
-            row.active ? (
-              gt`Thinking`
+      <div className="flex min-w-0 max-w-full items-center">
+        <LiveActivityRow
+          label={
+            thoughtIsStatus ? (
+              row.active ? (
+                gt`Thinking`
+              ) : (
+                gt`Thought`
+              )
+            ) : row.entry.itemType === "reasoning" ? (
+              <ChatMarkdown
+                inline
+                text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
+                cwd={ctx.markdownCwd}
+                parseRawHtml={false}
+                extensions={
+                  row.active
+                    ? thoughtPreviewMarkdown(gt`Thinking`)
+                    : thoughtPreviewMarkdown(gt`Thought`)
+                }
+              />
+            ) : threadLabel ? (
+              <ThreadReadLabel label={threadLabel} linked={false} />
             ) : (
-              gt`Thought`
+              label
             )
-          ) : row.entry.itemType === "reasoning" ? (
-            <ChatMarkdown
-              inline
-              text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
-              cwd={ctx.markdownCwd}
-              parseRawHtml={false}
-              extensions={
-                row.active
-                  ? thoughtPreviewMarkdown(gt`Thinking`)
-                  : thoughtPreviewMarkdown(gt`Thought`)
-              }
-            />
-          ) : threadLabel ? (
-            <ThreadReadLabel label={threadLabel} linked={false} />
-          ) : (
-            label
-          )
-        }
-        iconName={workEntryIconName(row.entry, m)}
-        toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
-        failed={failed}
-        active={row.active}
-      />
+          }
+          iconName={workEntryIconName(row.entry, m)}
+          toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
+          failed={failed}
+          active={row.active}
+        />
+        <WorkChevron expanded={row.expanded} />
+      </div>
     </button>
   );
 }
@@ -822,7 +831,13 @@ function WorkGroupHeader(props: {
       }
       label={<span className="block truncate">{props.label}</span>}
       trailing={
-        <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
+        <span className="flex shrink-0 items-center">
+          <TimelineRowTimestamp
+            createdAt={props.createdAt}
+            timestampFormat={props.timestampFormat}
+          />
+          <WorkChevron expanded={props.expanded} />
+        </span>
       }
     />
   );

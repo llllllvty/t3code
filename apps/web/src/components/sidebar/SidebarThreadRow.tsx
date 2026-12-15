@@ -1,3 +1,4 @@
+import { ThreadRenameInput } from "../ThreadRename";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -67,7 +68,6 @@ import {
 import {
   memo,
   Fragment,
-  useRef,
   useState,
   useSyncExternalStore,
   type CSSProperties,
@@ -941,52 +941,6 @@ type SidebarThreadRowProps = {
   preview?: boolean | undefined;
 };
 
-// Mounted only while renaming, so each rename starts uncommitted.
-function ThreadRenameInput(props: {
-  title: string;
-  onTitleChange: (title: string) => void;
-  onCommit: () => void;
-  onCancel: () => void;
-  className?: string | undefined;
-}) {
-  // Enter and Escape blur the input as it unmounts; that blur must not commit again.
-  const settledRef = useRef(false);
-  const gt = useGT();
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
-    event.stopPropagation();
-    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Enter") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCommit();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      settledRef.current = true;
-      props.onCancel();
-    }
-  };
-  return (
-    <input
-      autoFocus
-      value={props.title}
-      dir="auto"
-      aria-label={gt`Thread title`}
-      onChange={(event) => props.onTitleChange(event.target.value)}
-      onFocus={(event) => event.currentTarget.select()}
-      onKeyDown={handleKeyDown}
-      onBlur={() => {
-        if (!settledRef.current) props.onCommit();
-      }}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      className={cn(
-        "min-w-0 flex-1 rounded-sm bg-card px-1 text-sm font-medium text-card-foreground outline-none ring-1 ring-inset ring-input focus:ring-foreground",
-        props.className,
-      )}
-    />
-  );
-}
-
 /** Lines joined into one keep a spacer only where it separates two items. */
 function withoutStraySpacers(tokens: ReadonlyArray<SidebarRowToken>) {
   return tokens.filter(
@@ -1547,15 +1501,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // a fresh element would re-render each one whenever the row does.
   const projectFavicon =
     props.project && props.projectDisplayName ? (
-      <span
-        className="inline-flex shrink-0"
-        title={`Project · ${props.projectDisplayName}\n${props.project.workspaceRoot}`}
+      <SharedTooltipTrigger
+        render={<span className="inline-flex shrink-0" />}
+        label={props.project.workspaceRoot}
       >
         <FolderIcon
-          aria-label={`Project · ${props.projectDisplayName}`}
+          aria-label={gt`Project · ${{ project: props.projectDisplayName }}`}
           className="size-3.5 text-secondary-label"
         />
-      </span>
+      </SharedTooltipTrigger>
     ) : props.project ? (
       <ProjectFavicon
         project={props.project}
