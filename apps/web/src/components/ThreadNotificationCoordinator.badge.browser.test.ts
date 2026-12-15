@@ -3,6 +3,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
+import { setLocale } from "gt-react";
 import { expect, it, vi } from "vite-plus/test";
 
 import { fakeTimers, stubGlobal } from "../../test/render";
@@ -219,7 +220,9 @@ function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof
 }
 // The mocked modules read `state` and the focus flags, so every test resets them before
 // starting the service.
-function setup() {
+async function setup() {
+  // The coordinator runs without render(), which normally selects the test locale.
+  await setLocale("en");
   vi.clearAllMocks();
   const stack = new AsyncDisposableStack();
   registry = AtomRegistry.make();
@@ -274,7 +277,7 @@ function setup() {
 it.each(["hasPendingApprovals"] as const)(
   "badges %s and clears when notifications are disabled",
   async (flag) => {
-    await using app = setup();
+    await using app = await setup();
     app.start();
     state.shells.set("one", shell({ [flag]: true }));
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
@@ -295,7 +298,7 @@ it.each(["hasPendingApprovals"] as const)(
 it.each(["hasPendingApprovals"] as const)(
   "notifies once per %s request, not again as queued runs start behind it",
   async (flag) => {
-    await using app = setup();
+    await using app = await setup();
     app.start();
     const waiting = (turnId: string, pendingRequestId: string) =>
       shell({
@@ -315,7 +318,7 @@ it.each(["hasPendingApprovals"] as const)(
 it.each([false])(
   "presents one completion when a monitor ends with a final wake (disconnected: %s)",
   async (disconnect) => {
-    await using app = setup();
+    await using app = await setup();
     using _timers = fakeTimers();
     state.mode = "notifications-and-sound";
     app.start();
@@ -380,7 +383,7 @@ it.each([false])(
 it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   "notifies for offline completion and %s once across reconnects",
   async (flag) => {
-    await using app = setup();
+    await using app = await setup();
     const asking = { id: "asking", hasPendingApprovals: true };
     const offline = { id: "offline", [flag]: true };
     const done = {
@@ -426,7 +429,7 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
 );
 
 it("closes a completion notification once the thread is read on another client", async () => {
-  await using app = setup();
+  await using app = await setup();
   app.start();
   const completedAt = "2026-09-13T07:05:00.000Z";
   const completed = (lastVisitedAt: string | null) => ({
@@ -455,7 +458,7 @@ it("closes a completion notification once the thread is read on another client",
 });
 
 it("gives each Windows notification for a thread its own tag and closes the previous one", async () => {
-  await using app = setup();
+  await using app = await setup();
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
   app.start();
   const waiting = (pendingRequestId: string) =>
@@ -475,7 +478,7 @@ it("gives each Windows notification for a thread its own tag and closes the prev
 });
 
 it("follows this tab's project filter without replaying suppressed alerts", async () => {
-  await using app = setup();
+  await using app = await setup();
   app.start();
   const completed = (turnId: string, completedAt: string) =>
     shell({ latestTurn: { turnId, state: "completed", completedAt } });
@@ -503,7 +506,7 @@ it("follows this tab's project filter without replaying suppressed alerts", asyn
 });
 
 it("notifies like the sidebar when the filtered project has not loaded", async () => {
-  await using app = setup();
+  await using app = await setup();
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["offline:/repo/elsewhere"] });
   app.start();
   state.shells.set(
@@ -514,4 +517,63 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+});
+
+it.each([true, false])("shows one completion for the open thread (focused: %s)", async (front) => {
+  await using app = await setup();
+  state.inApp = true;
+  focused = front;
+  app.openThread("one", "thread");
+  app.start();
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+  if (front) {
+    await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+    expect(state.toast.mock.calls[0]?.[0]).toMatchObject({
+      title: "Thread completed",
+      description: "Test thread",
+    });
+    expect(state.toast.mock.calls[0]?.[0]).not.toHaveProperty("actionProps");
+    expect(TestNotification.sent).toHaveLength(0);
+  } else {
+    await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+    expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+    expect(state.toast).not.toHaveBeenCalled();
+  }
+});
+
+it("announces a finished turn once while its background command remains stoppable", async () => {
+  await using app = await setup();
+  app.start();
+  const finished = toV2ThreadShell({
+    ...thread,
+    latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+  });
+  const publish = (running: boolean) =>
+    state.shells.set("one", {
+      status: "live",
+      snapshot: Option.some({
+        threads: [
+          {
+            ...finished,
+            pendingBackgroundTasks: running
+              ? [{ taskId: "command", kind: "command", awaited: true }]
+              : [],
+          },
+        ],
+      }),
+    });
+  publish(true);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent[0]?.title).toBe("Turn finished · background command still running");
+  publish(false);
+  state.shells.set("two", shell({ hasPendingApprovals: true }));
+  await vi.waitFor(() =>
+    expect(TestNotification.sent.some((n) => n.title === "Approval needed")).toBe(true),
+  );
+  expect(TestNotification.sent).toHaveLength(2);
 });

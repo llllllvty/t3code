@@ -194,7 +194,9 @@ export function startThreadNotifications(
     const active = activeThread();
     const title =
       kind === "completion"
-        ? m(msg("Thread completed"))
+        ? status === "waiting"
+          ? m(msg("Turn finished · background command still running"))
+          : m(msg("Thread completed"))
         : status === "approval"
           ? m(msg("Approval needed"))
           : status === "limited"
@@ -212,15 +214,13 @@ export function startThreadNotifications(
     const threadRef = { environmentId, threadId: thread.id };
     // A thread watched in its own focused window needs no toast or OS notification.
     if (isThreadPopoutFocused(threadRef)) return;
-    if (
-      inAppNotificationsEnabled &&
-      document.visibilityState === "visible" &&
-      document.hasFocus() &&
-      // The main window has only a placeholder for a popped-out thread.
-      (active.environmentId !== environmentId ||
-        active.threadId !== thread.id ||
-        isThreadPoppedOut(threadRef))
-    ) {
+    const focused = document.visibilityState === "visible" && document.hasFocus();
+    // A popped-out thread has only a placeholder in the main window.
+    const viewingThread =
+      active.environmentId === environmentId &&
+      active.threadId === thread.id &&
+      !isThreadPoppedOut(threadRef);
+    if (inAppNotificationsEnabled && focused && (kind === "completion" || !viewingThread)) {
       const toastKey = threadKey({ environmentId, threadId: thread.id });
       const toastId: ToastId = toastManager.add({
         onRemove: (): void => forgetToast(toastKey, toastId),
@@ -242,24 +242,28 @@ export function startThreadNotifications(
               <MessageCircleQuestionIcon aria-hidden className="size-4 text-info-foreground" />
             ),
         },
-        actionProps: {
-          children: m(msg("Open thread")),
-          onClick: () => {
-            toastManager.close(toastId);
-            if (revealThreadPopout(threadRef)) return;
-            void router.navigate({
-              to: "/$environmentId/$threadId",
-              params: { environmentId, threadId: thread.id },
-            });
-          },
-        },
+        ...(viewingThread
+          ? {}
+          : {
+              actionProps: {
+                children: m(msg("Open thread")),
+                onClick: () => {
+                  toastManager.close(toastId);
+                  if (revealThreadPopout(threadRef)) return;
+                  void router.navigate({
+                    to: "/$environmentId/$threadId",
+                    params: { environmentId, threadId: thread.id },
+                  });
+                },
+              },
+            }),
       });
       openToasts.set(toastKey, [...(openToasts.get(toastKey) ?? []), toastId]);
       return;
     }
     if (
       !hasDesktopNotifications(mode) ||
-      (document.visibilityState === "visible" && document.hasFocus()) ||
+      focused ||
       typeof Notification === "undefined" ||
       Notification.permission !== "granted"
     )
@@ -343,7 +347,17 @@ export function startThreadNotifications(
         : requestId !== null
           ? `${status}:${requestId}`
           : `${thread.latestRun?.runId ?? ""}:${status}`;
-      const completed = status === "ready" && thread.latestRun?.status === "completed";
+      // A run may complete while the provider still owns a live shell command.
+      // Use the same completion timestamp so its later exit cannot notify twice.
+      const waitingOnlyOnCommands =
+        status === "waiting" &&
+        rawThread.activeRunId === null &&
+        rawThread.latestRunBackgroundWake !== true &&
+        rawThread.pendingBackgroundTasks?.some((task) => task.awaited === true) &&
+        rawThread.pendingBackgroundTasks.every((task) => task.kind === "command");
+      const completed =
+        (status === "ready" || waitingOnlyOnCommands === true) &&
+        thread.latestRun?.status === "completed";
       const settled = completed && !monitorHoldsWakeCompletion(rawThread);
       const parsedCompletedAt = Date.parse(thread.latestRun?.completedAt ?? "");
       const completedAt = Number.isFinite(parsedCompletedAt) ? parsedCompletedAt : null;

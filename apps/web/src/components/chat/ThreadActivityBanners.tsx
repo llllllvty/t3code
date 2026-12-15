@@ -318,7 +318,11 @@ function backgroundWorkNowItem(
       <T>Waiting on you</T>
     ) : only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
       <>
-        {presentation.waiting ? (
+        {only.task.kind === "command" ? (
+          <T>
+            Background command · <Var>{only.label}</Var>
+          </T>
+        ) : presentation.waiting ? (
           <T>
             Waiting · <Var>{only.label}</Var>
           </T>
