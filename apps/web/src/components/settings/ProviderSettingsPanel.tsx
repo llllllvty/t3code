@@ -994,6 +994,8 @@ export function EnvironmentProviderSettings({
     updateModelPreferences: stableUpdateModelPreferences,
     toggleModelFavorite: stableToggleModelFavorite,
     selectInstance: setSelectedInstanceId,
+    addProvider:
+      canAddProvider && canManageProviders ? () => setIsAddInstanceDialogOpen(true) : undefined,
   };
   // resolveModelPreferences falls back to a fresh `[]`; keep it stable for the rows.
   const favorites = settings.favorites.length > 0 ? settings.favorites : NO_FAVORITES;
@@ -1313,6 +1315,7 @@ interface ProviderInstanceRowActions {
   readonly updateModelPreferences: ReturnType<typeof useUpdateEnvironmentModelPreferences>;
   readonly toggleModelFavorite: ReturnType<typeof useToggleEnvironmentModelFavorite>;
   readonly selectInstance: (instanceId: ProviderInstanceId) => void;
+  readonly addProvider: (() => void) | undefined;
 }
 
 const NO_MODELS: ReadonlyArray<string> = [];
@@ -1444,27 +1447,40 @@ function ProviderInstanceRow({
             managedRuntime
           />
         ) : mode === "editor" && codexSetupMode === "managed" ? (
-          <CodexSetupSection
-            environmentId={environmentId}
-            instanceId={instanceId}
-            provider={liveProvider}
-            mode={codexSetupMode}
-            enabled={resolveProviderInstanceEnabled(instance)}
-            readOnly={readOnly}
-            onModeChange={(setupMode) =>
-              actions.enableInstance(instanceId, {
-                ...instance,
-                enabled: true,
-                config: {
-                  ...(instance.config !== null && typeof instance.config === "object"
-                    ? instance.config
-                    : {}),
+          <>
+            <CodexSetupSection
+              environmentId={environmentId}
+              instanceId={instanceId}
+              provider={liveProvider}
+              mode={codexSetupMode}
+              enabled={resolveProviderInstanceEnabled(instance)}
+              readOnly={readOnly}
+              onModeChange={(setupMode) =>
+                actions.enableInstance(instanceId, {
+                  ...instance,
                   enabled: true,
-                  setupMode,
-                },
-              })
-            }
-          />
+                  config: {
+                    ...(instance.config !== null && typeof instance.config === "object"
+                      ? instance.config
+                      : {}),
+                    enabled: true,
+                    setupMode,
+                  },
+                })
+              }
+            />
+            {actions.addProvider && !readOnly ? (
+              <SettingsRow
+                title="OpenAI API key"
+                description="Choose Codex, then Add separate API key provider to keep this ChatGPT account."
+                control={
+                  <Button type="button" variant="outline" size="sm" onClick={actions.addProvider}>
+                    Add API key provider
+                  </Button>
+                }
+              />
+            ) : null}
+          </>
         ) : mode === "editor" && !readOnly && liveProvider?.setup?.canInstall ? (
           // The server offers install only for the default command, so no binary path is custom here.
           <ProviderSetupSection

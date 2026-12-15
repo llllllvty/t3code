@@ -573,6 +573,7 @@ export function nextProviderConfigWithFieldValue(
 }
 
 interface ProviderSettingsFormProps {
+  readonly section?: "setup" | "runtime";
   readonly definition: SettingsFormDefinition;
   readonly value: unknown;
   readonly idPrefix: string;
@@ -983,6 +984,7 @@ function ProviderSettingsFieldRow({
 }
 
 export function ProviderSettingsForm({
+  section,
   definition,
   value,
   idPrefix,
@@ -992,7 +994,13 @@ export function ProviderSettingsForm({
   environmentId,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve).filter((field) => {
+    if (!section) return true;
+    const setup =
+      definition.driverKind === "antigravity" &&
+      ["authMethod", "apiKey", "gcpProject", "gcpLocation"].includes(field.key);
+    return setup === (section === "setup");
+  });
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

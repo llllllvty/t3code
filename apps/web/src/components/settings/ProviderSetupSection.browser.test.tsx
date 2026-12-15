@@ -171,6 +171,7 @@ function resetSetup() {
   for (const command of [
     setup.startAuth,
     setup.completeAuth,
+    setup.respondAuth,
     setup.cancelAuth,
     setup.logoutAuth,
     setup.startInstall,
@@ -181,6 +182,51 @@ function resetSetup() {
   }
   setup.confirm.mockReset().mockResolvedValue(false);
 }
+
+describe("Codex CLI setup", () => {
+  it("starts API key login explicitly and submits a masked key only to its pending flow", async () => {
+    resetSetup();
+    setup.auth = authState({
+      phase: "idle",
+      flowId: null,
+      authorizationUrl: null,
+      methods: [
+        { id: "chatgpt", type: "agent", name: "ChatGPT account", description: null },
+        { id: "apiKey", type: "credentials", name: "API key", description: null },
+      ],
+    });
+    await using screen = await renderSetup({
+      provider: { ...provider, driver: ProviderDriverKind.make("codex") },
+    });
+    await screen.click("Use API key");
+    expect(setup.startAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: expect.objectContaining({ instanceId, methodId: "apiKey" }),
+    });
+    setup.auth = authState({
+      authorizationUrl: null,
+      interaction: {
+        type: "credentials",
+        id: "apiKey",
+        fields: [{ name: "apiKey", label: "OpenAI API key", secret: true }],
+      },
+    });
+    await publish();
+    const input = screen.container.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await userEvent.fill(input, "test-only");
+    await screen.click("Connect");
+    expect(setup.respondAuth).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        instanceId,
+        flowId: "flow-1",
+        interactionId: "apiKey",
+        response: { type: "credentials", values: { apiKey: "test-only" } },
+      },
+    });
+    expect(input.value).toBe("");
+  });
+});
 
 describe("Antigravity setup", () => {
   it("waits for verified auth after submitting a callback to the selected environment", async () => {

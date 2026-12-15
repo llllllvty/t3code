@@ -1406,34 +1406,36 @@ export function ProviderInstanceCard({
     </>
   );
 
-  const runtimeFields = driverOption ? (
-    <ProviderSettingsForm
-      definition={driverOption}
-      value={instance.config}
-      idPrefix={`provider-instance-${instanceId}`}
-      variant="settings"
-      onChange={updateConfig}
-      managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
-      environmentId={environmentId}
-    />
-  ) : (
-    <SettingsRow
-      title={gt`Driver`}
-      description={
-        (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
-          <span>
-            <T>
-              This instance uses{" "}
-              <code className="text-foreground">
-                <Var>{String(instance.driver)}</Var>
-              </code>
-              , which is not available in this build. Its configuration is preserved.
-            </T>
-          </span>
-        )
-      }
-    />
-  );
+  const settingsFields = (section: "setup" | "runtime") =>
+    driverOption ? (
+      <ProviderSettingsForm
+        section={section}
+        definition={driverOption}
+        value={instance.config}
+        idPrefix={`provider-instance-${instanceId}`}
+        variant="settings"
+        onChange={updateConfig}
+        managed={instanceLocks && { keys: instanceLocks.configKeys, reason: instanceLocks.reason }}
+        environmentId={environmentId}
+      />
+    ) : (
+      <SettingsRow
+        title={gt`Driver`}
+        description={
+          (instance.driver === "grok" ? liveProvider?.unavailableReason : undefined) ?? (
+            <span>
+              <T>
+                This instance uses{" "}
+                <code className="text-foreground">
+                  <Var>{String(instance.driver)}</Var>
+                </code>
+                , which is not available in this build. Its configuration is preserved.
+              </T>
+            </span>
+          )
+        }
+      />
+    );
 
   return (
     <>
@@ -1486,8 +1488,13 @@ export function ProviderInstanceCard({
         ) : null}
       </SettingsSection>
 
-      {setup || environmentFields.length > 0 ? (
+      {setup || environmentFields.length > 0 || instance.driver === "antigravity" ? (
         <SettingsSection title={gt`Setup`}>
+          {instance.driver === "antigravity" && driverOption ? (
+            <div inert={readOnly} aria-disabled={readOnly || undefined}>
+              {settingsFields("setup")}
+            </div>
+          ) : null}
           {setup}
           {environmentFields.length > 0 ? (
             <div
@@ -1531,7 +1538,7 @@ export function ProviderInstanceCard({
             title={gt`Runtime`}
             headerPlacement="outside"
           >
-            {runtime ?? runtimeFields}
+            {runtime ?? settingsFields("runtime")}
           </FoldedSettingsSection>
         </div>
       ) : !driverOption || deriveProviderSettingsFields(driverOption, undefined, m).length > 0 ? (
@@ -1541,7 +1548,7 @@ export function ProviderInstanceCard({
           aria-disabled={readOnly || undefined}
           className={readOnly ? "opacity-50 select-none" : undefined}
         >
-          {runtimeFields}
+          {settingsFields("runtime")}
         </SettingsSection>
       ) : null}
 

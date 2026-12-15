@@ -135,6 +135,26 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("creates a private Codex login before asking for an API key on the selected host", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Add separate API key provider");
+    expect(settingsHooks.mutate).toHaveBeenCalledWith({
+      operation: "create",
+      instanceId: "codex_2",
+      instance: {
+        driver: "codex",
+        enabled: true,
+        displayName: "Codex · API key",
+        config: {
+          setupMode: "existing",
+          shadowHomePath: expect.stringMatching(/^~\/\.codex-t3\/[a-z0-9-]+$/i),
+        },
+      },
+    });
+    expect(signInStep()?.textContent).toContain("remote-device/codex_2");
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({

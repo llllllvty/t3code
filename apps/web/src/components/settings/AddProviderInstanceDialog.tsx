@@ -29,7 +29,7 @@ import {
   usePersistEnvironmentProviderInstanceMutation,
 } from "../../hooks/useSettings";
 
-import { cn } from "../../lib/utils";
+import { cn, randomUUID } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
@@ -383,16 +383,21 @@ export function AddProviderInstanceDialog({
   // A policy that owns this driver's launch settings also rules out ChatGPT's own runtime.
   const driverLocks = managedInstanceLocks(managedPolicy, driver, m);
 
-  // `signIn` moves on to the new instance's sign-in instead of closing, as Sign in to Codex does.
-  const handleSave = async ({ signIn = false } = {}) => {
+  const handleSave = async (next: "done" | "signIn" | "apiKey" = "done") => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
 
+    const separateApiKey = driver === "codex" && next === "apiKey";
     const config =
       driver === "codex"
-        ? { ...configByDriver[driver], setupMode: "existing" }
+        ? {
+            ...configByDriver[driver],
+            setupMode: "existing",
+            // A new API login must not replace auth.json in the user's normal CLI home.
+            ...(separateApiKey ? { shadowHomePath: `~/.codex-t3/${randomUUID()}` } : {}),
+          }
         : (configByDriver[driver] ?? {});
     const hasConfig = Object.keys(config).length > 0;
     const normalizedAccentColor = normalizeProviderAccentColor(accentColor);
@@ -400,7 +405,9 @@ export function AddProviderInstanceDialog({
     const nextInstance: ProviderInstanceConfig = {
       driver,
       enabled: true,
-      ...(label.trim().length > 0 ? { displayName: label.trim() } : {}),
+      ...(label.trim().length > 0
+        ? { displayName: separateApiKey ? `${label.trim()} · API key` : label.trim() }
+        : {}),
       ...(normalizedAccentColor ? { accentColor: normalizedAccentColor } : {}),
       ...(hasConfig ? { config } : {}),
       ...(isLocalAcp && localEnvironment.length > 0 ? { environment: localEnvironment } : {}),
@@ -426,7 +433,7 @@ export function AddProviderInstanceDialog({
       return;
     }
     onCreated?.(brandedId, driver);
-    if (signIn || (isAcpRegistry && !isLocalAcp)) {
+    if (next !== "done" || (isAcpRegistry && !isLocalAcp)) {
       setCreatedInstanceId(brandedId);
       setIsSaving(false);
       setWizardStep(2);
@@ -512,6 +519,21 @@ export function AddProviderInstanceDialog({
                   aria-labelledby="add-instance-driver-label"
                 />
                 <MultipleAccountsNote environmentId={environmentId} driver={driver} />
+                {driver === "codex" &&
+                wizardStep === 0 &&
+                !driverLocks?.configKeys.has("setupMode") &&
+                !driverLocks?.configKeys.has("shadowHomePath") ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="w-fit"
+                    disabled={isSaving || !canManageProviders || instanceIdError !== null}
+                    onClick={() => void handleSave("apiKey")}
+                  >
+                    Add separate API key provider
+                  </Button>
+                ) : null}
                 {offerChatGptAccount &&
                 driver === "codex" &&
                 !driverLocks?.configKeys.has("setupMode") ? (
@@ -790,7 +812,7 @@ export function AddProviderInstanceDialog({
                   <Button
                     size="sm"
                     disabled={isSaving || !canManageProviders || instanceIdError !== null}
-                    onClick={() => void handleSave({ signIn: true })}
+                    onClick={() => void handleSave("signIn")}
                   >
                     {isSaving ? gt`Adding...` : gt`Sign in to Codex`}
                   </Button>

@@ -81,6 +81,13 @@ export function ProviderAuthenticationSection({
     !signedIn &&
     (provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && auth?.methods?.length === 0));
+  const apiKeyMethod =
+    provider.driver === "codex"
+      ? auth?.methods?.find((method) => method.id === "apiKey" && method.type === "credentials")
+      : undefined;
+  const methods = apiKeyMethod
+    ? auth?.methods?.filter((method) => method.id !== apiKeyMethod.id)
+    : auth?.methods;
   const usesCredentials =
     provider.driver === "antigravity" &&
     (provider.auth.type === "gemini-api-key" || provider.auth.type === "agent-platform");
@@ -149,6 +156,19 @@ export function ProviderAuthenticationSection({
     );
   }
 
+  function startSignIn(selectedMethod: string) {
+    void run(() =>
+      start({
+        environmentId,
+        input: {
+          instanceId,
+          callbackMode: readProviderAuthCallbackMode(environmentId),
+          ...(selectedMethod ? { methodId: selectedMethod } : {}),
+        },
+      }),
+    );
+  }
+
   async function openBrowser() {
     if (!url || readOnly) return;
     if (!isWebUrl(url)) {
@@ -208,23 +228,22 @@ export function ProviderAuthenticationSection({
       }
       control={
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {!active && (auth?.methods?.length ?? 0) > 1 ? (
+          {!active && (methods?.length ?? 0) > 1 ? (
             <Select
-              value={auth?.methods?.some((method) => method.id === methodId) ? methodId : ""}
+              value={methods?.some((method) => method.id === methodId) ? methodId : ""}
               disabled={disabled}
               onValueChange={(value) => setMethodId(value ?? "")}
             >
               <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-44">
                 <SelectValue>
-                  {auth?.methods?.find((method) => method.id === methodId)?.name ??
-                    gt`Provider default`}
+                  {methods?.find((method) => method.id === methodId)?.name ?? gt`Provider default`}
                 </SelectValue>
               </SelectTrigger>
               <SelectPopup>
                 <SelectItem value="">
                   <T>Provider default</T>
                 </SelectItem>
-                {auth?.methods?.map((method) => (
+                {methods?.map((method) => (
                   <SelectItem key={method.id} value={method.id}>
                     {method.name}
                   </SelectItem>
@@ -310,18 +329,7 @@ export function ProviderAuthenticationSection({
                 variant="outline"
                 disabled={disabled || !provider.enabled || !provider.installed || !auth}
                 onClick={() =>
-                  void run(() =>
-                    start({
-                      environmentId,
-                      input: {
-                        instanceId,
-                        callbackMode: readProviderAuthCallbackMode(environmentId),
-                        ...(methodId && auth?.methods?.some((method) => method.id === methodId)
-                          ? { methodId }
-                          : {}),
-                      },
-                    }),
-                  )
+                  startSignIn(methods?.some((method) => method.id === methodId) ? methodId : "")
                 }
               >
                 {signedIn
@@ -333,6 +341,17 @@ export function ProviderAuthenticationSection({
                     : usesCredentials
                       ? gt`Connect`
                       : gt`Sign in`}
+              </Button>
+            ) : null}
+            {!active && apiKeyMethod && provider.setup?.canAuthenticate !== false ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={disabled || !provider.enabled || !provider.installed}
+                onClick={() => startSignIn(apiKeyMethod.id)}
+              >
+                Use API key
               </Button>
             ) : null}
             {!active && signedIn && (provider.auth.canLogout ?? provider.setup?.canAuthenticate) ? (
@@ -430,6 +449,12 @@ export function ProviderAuthenticationSection({
                 />
               </Suspense>
             </div>
+          ) : null}
+          {provider.driver === "codex" && interaction?.type === "credentials" ? (
+            <p className="text-muted-foreground">
+              Connecting replaces the sign-in for this Codex CLI home on {environmentLabel}. To keep
+              another login, add a separate API key provider.
+            </p>
           ) : null}
           {interaction?.type === "credentials" ? (
             <ProviderAuthCredentialsForm
