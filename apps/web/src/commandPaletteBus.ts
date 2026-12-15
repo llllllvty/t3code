@@ -16,6 +16,7 @@ export interface CommandPaletteOpenDetail {
   readonly open?: "add-project" | "new-thread-in";
   /** With add-project: the draft the new project is picked for. */
   readonly draftId?: DraftId | null;
+  readonly addProjectEnvironmentId?: EnvironmentId;
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
 }
@@ -29,6 +30,7 @@ export function openCommandPalette(detail: CommandPaletteOpenDetail = {}): void 
   } else if (detail.open === "add-project") {
     dispatchCommandPalette({
       _tag: "OpenAddProject",
+      ...(detail.addProjectEnvironmentId ? { environmentId: detail.addProjectEnvironmentId } : {}),
       ...(detail.draftId ? { draftId: detail.draftId } : {}),
     });
   } else if (detail.query !== undefined) {

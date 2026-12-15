@@ -293,6 +293,18 @@ describe.each([
     },
   ],
 ])("useNewThreadHandler with a %s draft", (_, draft) => {
+  it("pins an explicit machine selection even when reusing a draft", async () => {
+    testState.reset(draft);
+    const project = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+    const opened = await useNewThreadHandler()(project, { manualEnvironment: true });
+    expect(testState.draftStore.setLogicalProjectDraftThreadId).toHaveBeenCalledWith(
+      "remote-project",
+      project,
+      opened?.draftId,
+      expect.objectContaining({ environmentSelection: "manual", loadBalancedEnvironmentId: null }),
+    );
+  });
+
   it("opens the draft before the project file is read, then applies its workspace default", async () => {
     testState.reset(draft, { envMode: null, startFromOrigin: false });
     const opened = await useNewThreadHandler()({

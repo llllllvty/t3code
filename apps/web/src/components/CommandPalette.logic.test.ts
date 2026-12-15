@@ -34,6 +34,18 @@ describe("reduceCommandPaletteUiState", () => {
   });
 });
 
+it("keeps the selected machine when adding a project from the machine bar", () => {
+  const environmentId = EnvironmentId.make("ssh");
+  const state = reduceCommandPaletteUiState(
+    { open: false, mode: "command", openIntent: null, session: 0 },
+    {
+      _tag: "OpenAddProject",
+      environmentId,
+    },
+  );
+  expect(state.openIntent).toEqual({ kind: "add-project", environmentId });
+});
+
 describe("resolveAddProjectEntry", () => {
   const local = EnvironmentId.make("local");
   const remote = EnvironmentId.make("remote");

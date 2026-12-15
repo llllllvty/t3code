@@ -326,7 +326,15 @@ function openIntentView(
     case "add-project":
       return {
         addonIcon: <FolderPlusIcon className={ADDON_ICON_CLASS} />,
-        groups: [{ value: ADD_PROJECT_ENTRY_GROUP, label: "", items: [] }],
+        groups: [
+          {
+            value: intent.environmentId
+              ? `sources:${intent.environmentId}`
+              : ADD_PROJECT_ENTRY_GROUP,
+            label: "",
+            items: [],
+          },
+        ],
       };
     case "new-thread-in":
       return {
@@ -663,7 +671,7 @@ function OpenCommandPaletteDialog(props: {
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const [browseNavigation] = useState(createBrowseNavigationCoordinator);
   const [addProjectEnvironmentId, setAddProjectEnvironmentId] = useState<EnvironmentId | null>(
-    null,
+    props.openIntent?.kind === "add-project" ? (props.openIntent.environmentId ?? null) : null,
   );
   const [isPickingProjectFolder, setIsPickingProjectFolder] = useState(false);
   const [addProjectCloneFlow, setAddProjectCloneFlow] = useState<AddProjectCloneFlow | null>(null);
@@ -725,6 +733,12 @@ function OpenCommandPaletteDialog(props: {
     return true;
   };
   const openProjectNewThread = (projectRef: ScopedProjectRef) => {
+    if (
+      props.openIntent?.kind === "add-project" &&
+      props.openIntent.environmentId === projectRef.environmentId
+    ) {
+      return handleNewThread(projectRef, { manualEnvironment: true });
+    }
     const group =
       addProjectDraftId === null
         ? undefined

@@ -77,6 +77,7 @@ const sshHostSuggestionValue = (target: DesktopDiscoveredSshHost) =>
 
 export function AddEnvironmentDialog({
   open,
+  sshShortcut = false,
   prefill = null,
   routeTarget,
   error,
@@ -85,6 +86,7 @@ export function AddEnvironmentDialog({
   onErrorChange,
 }: {
   readonly open: boolean;
+  readonly sshShortcut?: boolean;
   /** A machine the user chose elsewhere to pair with; they supply only the pairing code. */
   readonly prefill?: AddEnvironmentPrefill | null;
   readonly routeTarget: EnvironmentPresentation | null;
@@ -122,7 +124,9 @@ export function AddEnvironmentDialog({
     }
     return keys;
   })();
-  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
+  const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">(
+    sshShortcut ? "ssh" : "remote",
+  );
   const [savedBackendHost, setSavedBackendHost] = useState(prefill?.host ?? "");
   const [savedBackendPairingCode, setSavedBackendPairingCode] = useState("");
   const [savedBackendSshHost, setSavedBackendSshHost] = useState("");
@@ -164,7 +168,7 @@ export function AddEnvironmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
       savedBackendSessionRef.current += 1;
-      setSavedBackendMode("remote");
+      setSavedBackendMode(sshShortcut ? "ssh" : "remote");
       setSavedBackendHost(prefill?.host ?? "");
       setSavedBackendPairingCode("");
       setSavedBackendSshHost("");
@@ -666,25 +670,27 @@ export function AddEnvironmentDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <SharedTooltipTrigger
-        render={
-          <DialogTrigger
-            render={
-              <Button size="xs" variant="ghost-muted" aria-label={gt`Add environment`}>
-                <PlusIcon className="size-3" />
-                <span>
-                  <T>Add environment</T>
-                </span>
-              </Button>
-            }
-          />
-        }
-        label={
-          <>
-            <T>Add environment</T>
-          </>
-        }
-      />
+      {!sshShortcut && (
+        <SharedTooltipTrigger
+          render={
+            <DialogTrigger
+              render={
+                <Button size="xs" variant="ghost-muted" aria-label={gt`Add environment`}>
+                  <PlusIcon className="size-3" />
+                  <span>
+                    <T>Add environment</T>
+                  </span>
+                </Button>
+              }
+            />
+          }
+          label={
+            <>
+              <T>Add environment</T>
+            </>
+          }
+        />
+      )}
       <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
         <DialogHeader>
           <DialogTitle>

@@ -80,6 +80,7 @@ import {
   countPreparingComposerImages,
   useComposerSendHeld,
 } from "./chat/preparingComposerImages";
+import { useMachineContext } from "./chat/MachineBar";
 import { ForkNavigation } from "./chat/ForkNavigation";
 import { SharedForkUpdates } from "./chat/SharedForkUpdates";
 import { ComposerUsageMeter } from "./chat/ComposerUsageMeter";
@@ -2239,6 +2240,17 @@ export default function ChatView(props: ChatViewProps) {
     sendInFlightRef,
   });
 
+  useMachineContext(
+    embedded || backgroundThread || poppedOut
+      ? null
+      : {
+          environmentId,
+          projectId: activeProject?.id ?? null,
+          scratchDraft: activeProjectIsScratch && draftId !== null,
+          onDraftChange: canChangeEnvironment ? onEnvironmentChangeStable : undefined,
+          automatic: automaticEnvironment,
+        },
+  );
   const { focusComposer: focusComposerStable, scheduleComposerFocus: scheduleComposerFocusStable } =
     useComposerFocus(composerRef);
   const canInterruptRunningThread =
