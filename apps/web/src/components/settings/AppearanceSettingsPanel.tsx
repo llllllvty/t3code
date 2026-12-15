@@ -345,6 +345,29 @@ export function AppearanceSettingsPanel() {
         <ThreadDetailsItemsRow />
         <SidebarRowLayoutRow />
         <SettingsRow
+          {...searchableSetting("conversation-steps")}
+          description={gt`Verbose expands live steps and reasoning summaries shared by the provider.`}
+          control={
+            <div
+              role="group"
+              aria-label={gt`Conversation steps`}
+              className="inline-flex rounded-full bg-muted p-1"
+            >
+              {(["default", "verbose"] as const).map((mode) => (
+                <button
+                  key={mode}
+                  type="button"
+                  aria-pressed={settings.conversationSteps === mode}
+                  onClick={() => updateSettings({ conversationSteps: mode })}
+                  className="rounded-full px-3 py-1 text-sm text-muted-foreground aria-pressed:bg-background aria-pressed:text-foreground aria-pressed:shadow-sm"
+                >
+                  {mode === "default" ? gt`Default` : gt`Verbose`}
+                </button>
+              ))}
+            </div>
+          }
+        />
+        <SettingsRow
           {...searchableSetting("effort-display")}
           description={gt`Show reasoning effort in the composer as its name, such as High, or as bars.`}
           resetAction={

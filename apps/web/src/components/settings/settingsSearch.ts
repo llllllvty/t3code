@@ -438,6 +438,12 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "conversation-steps",
+    title: msg("Conversation steps"),
+    to: "/settings/appearance",
+    searchTerms: [msg("verbose reasoning summaries agent progress tasks tools")],
+  },
+  {
     id: "effort-display",
     title: msg("Effort display"),
     to: "/settings/appearance",

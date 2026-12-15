@@ -82,6 +82,7 @@ import {
 } from "./chat/preparingComposerImages";
 import { useMachineContext } from "./chat/MachineBar";
 import { ForkNavigation } from "./chat/ForkNavigation";
+import { ConversationProgress } from "./chat/ConversationProgress";
 import { SharedForkUpdates } from "./chat/SharedForkUpdates";
 import { ComposerUsageMeter } from "./chat/ComposerUsageMeter";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
@@ -4757,6 +4758,22 @@ export default function ChatView(props: ChatViewProps) {
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
                   }}
+                  progress={
+                    isServerThread &&
+                    activeThreadRef &&
+                    settings.toolCallVisibility !== "zen" && (
+                      <ConversationProgress
+                        key={routeThreadKey}
+                        threadRef={activeThreadRef}
+                        runId={serverActivityRun?.runId ?? null}
+                        working={isWorking}
+                        agents={projectedSubagents}
+                        requests={subagentRequests}
+                        verbose={settings.conversationSteps === "verbose"}
+                        onOpen={onOpenRelatedThreadStable}
+                      />
+                    )
+                  }
                   taskList={detailsTaskList}
                 />
 

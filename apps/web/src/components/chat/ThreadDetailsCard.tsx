@@ -26,6 +26,7 @@ export function ThreadDetailsCard({
   anchor,
   handle,
   contentKey,
+  progress,
   onContextMenu,
   children,
 }: {
@@ -34,6 +35,7 @@ export function ThreadDetailsCard({
   handle: ReturnType<typeof PopoverCreateHandle>;
   /** Changes when the set of rendered items changes, so cached heights are measured again. */
   contentKey: string;
+  progress?: ReactNode;
   onContextMenu?: MouseEventHandler<HTMLDivElement>;
   children: (density: "full" | "compact" | "essential") => ReactNode;
 }) {
@@ -74,6 +76,7 @@ export function ThreadDetailsCard({
     panels.setThreadPanelOpen(threadRef, "popover", false);
     panels.setThreadPanelOpen(threadRef, "inline", true);
   }, [mode, popoverOpen, threadRef]);
+  const [stack, setStack] = useState<HTMLDivElement | null>(null);
   const [contentElement, setContentElement] = useState<HTMLDivElement | null>(null);
   const { environmentId, threadId } = threadRef;
   // Re-measures when the density or measurement key changes, so each density's
@@ -81,7 +84,7 @@ export function ThreadDetailsCard({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the card's DOM height via ResizeObserver and reports it to the canvas
   useLayoutEffect(() => {
     const element = contentElement;
-    if (!element || density === "essential") return;
+    if (!element || !stack || density === "essential") return;
     const measure = () => {
       const frame = element.closest<HTMLElement>("[data-thread-details-card]");
       const next = element.offsetHeight + (frame ? frame.offsetHeight - frame.clientHeight : 0);
@@ -104,14 +107,20 @@ export function ThreadDetailsCard({
         measureDetailsCard?.({
           threadRef: { environmentId, threadId },
           width: cardWidth,
-          fullContentHeight: next,
+          fullContentHeight: Math.max(next, stack.offsetHeight),
         });
       }
     };
     measure();
-    return observeResize(element, measure);
+    const stopContent = observeResize(element, measure);
+    const stopStack = observeResize(stack, measure);
+    return () => {
+      stopContent();
+      stopStack();
+    };
   }, [
     contentElement,
+    stack,
     density,
     measurementKey,
     cardWidth,
@@ -119,20 +128,30 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
+  const surface =
+    "dropdown-glass isolate contain-paint grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl shadow-sm";
   const card = (
     <div
+      ref={setStack}
       className={cn(
-        "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
+        "flex min-h-0 flex-col gap-3",
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
       style={placement ? { maxHeight: height } : undefined}
-      onContextMenu={onContextMenu}
-      data-thread-details-card
     >
-      <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
-      </ScrollArea>
+      <div className={surface} onContextMenu={onContextMenu} data-thread-details-card>
+        <ScrollArea scrollFade className="min-h-0">
+          <div ref={setContentElement}>{children(density)}</div>
+        </ScrollArea>
+      </div>
+      {progress && (
+        <div className={cn(surface, "not-has-[section]:hidden")} data-conversation-progress>
+          <ScrollArea scrollFade className="min-h-0">
+            {progress}
+          </ScrollArea>
+        </div>
+      )}
     </div>
   );
   return (

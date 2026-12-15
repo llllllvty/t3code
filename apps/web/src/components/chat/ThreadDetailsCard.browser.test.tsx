@@ -1,3 +1,4 @@
+import "~/index.css";
 import { StrictMode } from "react";
 import { EnvironmentId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
@@ -39,6 +40,7 @@ function Card({
   automationRows = 0,
   serverOverflowRows = 0,
   issueListRows = 0,
+  progress = false,
 }: {
   threadRef: ScopedThreadRef;
   inline: boolean;
@@ -51,6 +53,7 @@ function Card({
   serverOverflowRows?: number;
   /** Rows of 100px that expanded linked issues add, which density ignores. */
   issueListRows?: number;
+  progress?: boolean;
 }) {
   return (
     // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
@@ -72,6 +75,7 @@ function Card({
           anchor={fixture.anchor}
           handle={fixture.handle}
           contentKey={String(rows)}
+          progress={progress && <section style={{ height: 800 }}>Agent progress</section>}
         >
           {(density) => (
             <>
@@ -112,4 +116,26 @@ it("reopens after a normal close", async () => {
   await expect.element(page.getByText("Details for thread-b")).not.toBeInTheDocument();
   await setOpen(true);
   await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+});
+
+it("keeps progress in a separate scrollable window below details", async () => {
+  using fixture = setup();
+  await using _screen = await render(
+    <Card threadRef={threadB} inline fixture={fixture} automationRows={8} progress />,
+  );
+  const details = document.querySelector<HTMLElement>("[data-thread-details-card]")!;
+  const progress = document.querySelector<HTMLElement>("[data-conversation-progress]")!;
+  expect(progress.parentElement).toBe(details.parentElement);
+  const top = details.getBoundingClientRect();
+  const bottom = progress.getBoundingClientRect();
+  expect(bottom.top - top.bottom).toBeGreaterThanOrEqual(10);
+  expect(bottom.width).toBe(top.width);
+  expect(bottom.bottom - top.top).toBeLessThanOrEqual(placement.height);
+  const viewport = (card: HTMLElement) =>
+    card.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+  expect(viewport(details).clientHeight).toBeGreaterThan(0);
+  expect(viewport(progress).clientHeight).toBeGreaterThan(0);
+  viewport(progress).scrollTop = 60;
+  expect(viewport(progress).scrollTop).toBe(60);
+  expect(viewport(details).scrollTop).toBe(0);
 });
