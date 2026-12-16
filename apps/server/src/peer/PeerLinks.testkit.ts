@@ -219,6 +219,7 @@ export const layerLinkingEnvironment = <E = never>(
     E | Layer.Error<typeof Sqlite.layerMemory>
   > = Sqlite.layerMemory,
   settings = ServerSettings.layerTest(),
+  desktop = false,
 ) =>
   PeerMcpClient.layer.pipe(
     Layer.provideMerge(PeerLinks.layer),
@@ -227,7 +228,7 @@ export const layerLinkingEnvironment = <E = never>(
     Layer.provideMerge(secrets),
     Layer.provide(FetchHttpClient.layer),
     // Peers here are served on 127.0.0.1, so only `localhost` stands for this machine.
-    Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => host === "localhost")),
+    Layer.provide(Layer.succeed(PeerLinks.LoopbackHost, (host) => desktop || host === "localhost")),
     // Services that act for this environment, such as delegation, name it too.
     Layer.provideMerge(
       Layer.succeed(ServerEnvironment.ServerEnvironment, {
@@ -235,7 +236,16 @@ export const layerLinkingEnvironment = <E = never>(
         getDescriptor: Effect.succeed(descriptor),
       }),
     ),
-    Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-here-" })),
+    Layer.provideMerge(
+      Layer.effect(
+        ServerConfig.ServerConfig,
+        Effect.map(ServerConfig.ServerConfig, (config) =>
+          desktop ? { ...config, mode: "desktop" as const } : config,
+        ),
+      ).pipe(
+        Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-peer-link-here-" })),
+      ),
+    ),
     Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Layer.fresh,
   );

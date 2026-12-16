@@ -12,6 +12,10 @@ import { EnvironmentId, ThreadId, TrimmedNonEmptyString, TurnItemId } from "./ba
 export const PeerLink = Schema.Struct({
   environmentId: EnvironmentId,
   label: Schema.String,
+  /** Routes through the desktop's live SSH tunnel. */
+  sshTunnel: Schema.optionalKey(Schema.Boolean),
+  /** Set on a replacement when revocation of the previous session was not confirmed. */
+  previousSessionUnconfirmed: Schema.optionalKey(Schema.Boolean),
   /** Addresses the peer was linked at, tried in order. */
   urls: Schema.Array(TrimmedNonEmptyString),
   access: AuthMcpClientAccess,
@@ -43,6 +47,9 @@ export const PeerLinkName = Schema.Struct({
 export type PeerLinkName = typeof PeerLinkName.Type;
 
 export const PeerLinkCreateInput = Schema.Struct({
+  /** Only an explicit replacement of an existing SSH grant may override Supervised. */
+  sshPreviousAccess: Schema.optionalKey(AuthMcpClientAccess),
+  sshTunnel: Schema.optionalKey(Schema.Boolean),
   /** Where the peer answers: an https, Tailscale, LAN or loopback base URL. */
   url: TrimmedNonEmptyString,
   /** More addresses for the same peer, tried after `url`. */

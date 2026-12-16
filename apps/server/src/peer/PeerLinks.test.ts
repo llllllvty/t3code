@@ -22,6 +22,10 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { sshRouteFile, SshRoute } from "@t3tools/shared/sshRoute";
+import { ServerConfig } from "../config.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -115,6 +119,89 @@ const serveApart = (descriptor: ExecutionEnvironmentDescriptor) =>
   Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
     Effect.flatMap((server) => serveB(descriptor).pipe(Effect.provideContext(server))),
   );
+
+const encodeRoute = Schema.encodeEffect(SshRoute);
+it.effect("binds supervised SSH access to a live desktop tunnel without storing its port", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* serveApart(box);
+      const context = yield* Layer.build(
+        layerLinkingEnvironment(laptop, undefined, undefined, undefined, true),
+      );
+      const links = Context.get(context, PeerLinks.PeerLinks);
+      const fs = Context.get(context, FileSystem.FileSystem);
+      const file = Context.get(context, Path.Path).join(
+        Context.get(context, ServerConfig).stateDir,
+        sshRouteFile(box.environmentId),
+      );
+      const pairing = yield* b.auth.issuePairingCredential({
+        access: "approval-required",
+        purpose: "peer-link",
+      });
+      const input = {
+        url: b.url,
+        pairingCode: pairing.credential,
+        access: "approval-required" as const,
+        expectedEnvironmentId: box.environmentId,
+        sshTunnel: true,
+      };
+      expect((yield* links.link(input).pipe(Effect.flip)).reason).toBe("unreachable");
+      const route = yield* encodeRoute({ pid: process.pid, port: Number(new URL(b.url).port) });
+      yield* fs.writeFileString(file, route);
+      expect(
+        (yield* links.link({ ...input, access: "full-access" }).pipe(Effect.flip)).reason,
+      ).toBe("unreachable");
+      expect((yield* links.link({ ...input, sshTunnel: false }).pipe(Effect.flip)).reason).toBe(
+        "unreachable",
+      );
+      expect((yield* links.link(input)).access).toBe("approval-required");
+      expect((yield* links.link(input)).access).toBe("approval-required");
+      const peer = Context.get(context, PeerMcpClient.PeerMcpClient);
+      const call = () =>
+        peer.call({
+          environmentId: box.environmentId,
+          tool: "probe",
+          arguments: {},
+          limits: { runtimeMode: "full-access", interactionMode: "default" },
+          success: Probe,
+        });
+      expect((yield* call()).modes).toBe("approval-required/default");
+      const upgrade = { ...input, sshPreviousAccess: input.access, access: "full-access" as const };
+      // A consumed code cannot replace the live grant.
+      expect((yield* links.link(upgrade).pipe(Effect.flip)).reason).toBe("pairing_rejected");
+      expect((yield* call()).modes).toBe("approval-required/default");
+      const full = yield* b.auth.issuePairingCredential({
+        access: upgrade.access,
+        purpose: "peer-link",
+      });
+      const updated = yield* links.link({ ...upgrade, pairingCode: full.credential });
+      expect(updated.previousSessionUnconfirmed).toBeUndefined();
+      expect((yield* call()).modes).toBe("full-access/default");
+      expect((yield* links.link(input)).access).toBe("full-access");
+      expect((yield* links.link(upgrade).pipe(Effect.flip)).reason).toBe("pairing_rejected");
+      expect(yield* linkedSessions(b)).toHaveLength(1);
+      const limited = yield* b.auth.issuePairingCredential({
+        access: input.access,
+        purpose: "peer-link",
+      });
+      yield* links.link({
+        ...input,
+        sshPreviousAccess: upgrade.access,
+        pairingCode: limited.credential,
+      });
+      expect((yield* call()).modes).toBe("approval-required/default");
+      expect((yield* links.list)[0]?.status).toBe("reachable");
+      yield* fs.remove(file);
+      expect((yield* links.list)[0]?.urls).toEqual([]);
+      expect((yield* links.resolve(box.environmentId).pipe(Effect.flip)).reason).toBe(
+        "unreachable",
+      );
+      yield* fs.writeFileString(file, route);
+      expect((yield* links.list)[0]?.status).toBe("reachable");
+      expect(yield* linkedSessions(b)).toHaveLength(1);
+    }),
+  ),
+);
 
 it.effect("links with a pairing code, and the peer holds its agents to the limits they carry", () =>
   Effect.scoped(

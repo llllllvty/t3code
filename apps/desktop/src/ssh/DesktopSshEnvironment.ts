@@ -18,6 +18,8 @@ import {
   SshPasswordPromptError,
   SshReadinessError,
 } from "@t3tools/ssh/errors";
+import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
+import { SshRoute, sshRouteFile } from "@t3tools/shared/sshRoute";
 import * as SshTunnel from "@t3tools/ssh/tunnel";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
@@ -79,6 +81,7 @@ export class DesktopSshEnvironment extends Context.Service<
 >()("@t3tools/desktop/ssh/DesktopSshEnvironment") {}
 
 export interface DesktopSshEnvironmentLayerOptions {
+  readonly stateDir?: string;
   readonly resolveCliRunner?: Effect.Effect<SshTunnel.RemoteT3RunnerOptions>;
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
@@ -217,10 +220,32 @@ export const make = Effect.gen(function* () {
   });
 });
 
+const encodeRoute = Schema.encodeEffect(SshRoute);
+
+function publishTunnel(
+  stateDir: string,
+): NonNullable<SshTunnel.SshEnvironmentManagerOptions["publishTunnel"]> {
+  return ({ httpBaseUrl, pid, port }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const peer = yield* fetchRemoteEnvironmentDescriptor({ httpBaseUrl });
+      const file = path.join(stateDir, sshRouteFile(peer.environmentId));
+      const route = yield* encodeRoute({ pid, port });
+      yield* Effect.acquireRelease(fs.writeFileString(file, route, { mode: 0o600 }), () =>
+        Effect.gen(function* () {
+          // A reconnect may already have replaced this route.
+          if ((yield* fs.readFileString(file)) === route) yield* fs.remove(file);
+        }).pipe(Effect.ignore({ log: true })),
+      );
+    }).pipe(Effect.catch(() => Effect.logWarning("SSH agent route could not be published.")));
+}
+
 export const layer = (options: DesktopSshEnvironmentLayerOptions = {}) =>
   Layer.effect(DesktopSshEnvironment, make).pipe(
     Layer.provide(
       SshTunnel.SshEnvironmentManager.layer({
+        ...(options.stateDir ? { publishTunnel: publishTunnel(options.stateDir) } : {}),
         ...(options.resolveCliRunner === undefined
           ? {}
           : { resolveCliRunner: options.resolveCliRunner }),

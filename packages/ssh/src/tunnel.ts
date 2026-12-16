@@ -118,6 +118,15 @@ export interface RemoteT3RunnerOptions {
 }
 
 export interface SshEnvironmentManagerOptions {
+  readonly publishTunnel?: (tunnel: {
+    readonly httpBaseUrl: string;
+    readonly port: number;
+    readonly pid: number;
+  }) => Effect.Effect<
+    void,
+    never,
+    Scope.Scope | HttpClient.HttpClient | FileSystem.FileSystem | Path.Path
+  >;
   readonly resolveCliRunner?: Effect.Effect<RemoteT3RunnerOptions>;
   // Identifies this install to the remote across edits of a connection; null when unknown.
   readonly resolveLauncherId?: Effect.Effect<string | null>;
@@ -206,6 +215,7 @@ export interface SshEnvironmentManagerShape {
 const RemoteLaunchResult = Schema.Struct({
   remotePort: Schema.Number,
   remoteHost: Schema.optional(Schema.Literals(["127.0.0.1", "::1"])),
+  serveInTunnel: Schema.optional(Schema.Boolean),
   serverKind: Schema.optional(Schema.Literals(["external", "managed"])),
 });
 
@@ -504,6 +514,16 @@ if [ -n "$T3_SYSTEM_EXECUTABLE" ] && T3_SYSTEM_VERSION="$("$T3_SYSTEM_EXECUTABLE
   # where the portable release archive cannot run.
   exec "$T3_SYSTEM_EXECUTABLE" "$@"
 fi
+case "$(uname -s)" in
+  MSYS*|MINGW*)
+    T3_WINDOWS_CLI="$HOME/.t3/runtime/ssh-win-$T3_ARCHIVE_VERSION/apps/server/dist/bin.mjs"
+    if [ ! -f "$T3_WINDOWS_CLI" ]; then
+      echo "Windows SSH requires t3 v$T3_ARCHIVE_VERSION on PATH or a server bundle at $T3_WINDOWS_CLI." >&2
+      exit 1
+    fi
+    exec node "$T3_WINDOWS_CLI" "$@"
+    ;;
+esac
 # Self-contained release archive: no Node, npm, or compiler on the remote.
 # Unpacked into the pinned-runtime layout so \`t3 service install\` reuses it.
 T3_RELEASE_BASE_URL=@@T3_RELEASE_BASE_URL@@
@@ -629,13 +649,18 @@ const REMOTE_MANAGED_SERVER_RUNNING_SCRIPT = `pid_ours() {
 }
 managed_server_running() {
   pid_ours "$1" || return 1
-  if MANAGED_ARGS="$(ps -ww -o args= -p "$1" 2>/dev/null)"; then
-    case "$MANAGED_ARGS" in
-      *" serve --host 127.0.0.1 --port "[0-9]*) return 0 ;;
-    esac
-    return 1
+  if [ -f "/proc/$1/winpid" ]; then
+    MANAGED_ARGS="$(tr '\\000' ' ' <"/proc/$1/cmdline")" || return 1
+  elif MANAGED_ARGS="$(ps -ww -o args= -p "$1" 2>/dev/null)"; then
+    :
+  else
+    ! ps -ww -o args= -p "$$" >/dev/null 2>&1
+    return
   fi
-  ! ps -ww -o args= -p "$$" >/dev/null 2>&1
+  case "$MANAGED_ARGS" in
+    *" serve --host 127.0.0.1 --port "[0-9]*) return 0 ;;
+  esac
+  return 1
 }`;
 
 // NFS-shared homes can link ~/.t3 to a directory that does not exist yet, and
@@ -692,6 +717,21 @@ elif ! ensure_remote_node_path; then
   fi
   exit 1
 fi
+# A background process can hold Windows OpenSSH's session open. Keep a new
+# server in the forwarding session. The runtime file names a native Windows
+# PID, while the shell's ownership and stop checks use MSYS PIDs.
+case "$(uname -s)" in
+  MSYS*|MINGW*)
+    if RUNTIME="$("$RUNNER_NEXT" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE")"; then
+      set -- $RUNTIME
+      printf '{"remotePort":%s,"remoteHost":"%s","serverKind":"external"}\\n' "$2" "$3"
+    else
+      PORT="$("$RUNNER_NEXT" __ssh-helper pick-port "$PORT_FILE" "@@T3_DEFAULT_REMOTE_PORT@@" "@@T3_REMOTE_PORT_SCAN_WINDOW@@")"
+      printf '{"remotePort":%s,"serveInTunnel":true,"serverKind":"managed"}\\n' "$PORT"
+    fi
+    exit 0
+    ;;
+esac
 # Writing the owner runs only once noclobber has created the file, so a failed
 # write (a full disk) removes this launch's own empty lock and never another's.
 claim_launch_lock() {
@@ -1342,15 +1382,20 @@ function buildRemoteLogTailScript(stateKey: string): string {
   });
 }
 
-// Shells known to take `-l -c` with a POSIX-style `exec` read their own login
-// profiles first; any other shell (csh, pwsh, ...) keeps the plain `sh -l` launch.
-const remoteLoginShellArgs = (args = "") => [
-  "sh",
-  "-c",
-  shellSingleQuote(
-    `case "\${SHELL##*/}" in bash|zsh|ksh|fish|nu) exec "$SHELL" -l -c "exec sh -s${args ? ` -- ${args}` : ""}" ;; *) exec sh -l -s${args ? ` -- ${args}` : ""} ;; esac`,
-  ),
-];
+// Windows OpenSSH may pass the command through cmd.exe, which treats pipes in
+// single quotes as pipelines. Keep shell syntax inside sh's stdin on every host.
+export function buildRemoteLoginScript(script: string): string {
+  let delimiter = "T3_SSH_INPUT";
+  while (script.includes(delimiter)) delimiter += "_";
+  return `case "\${OS:-}:\${SHELL##*/}" in
+  Windows_NT:*) exec sh -s -- "$@" ;;
+  *:bash|*:zsh|*:ksh|*:fish|*:nu) exec "$SHELL" -l -c "exec sh -s -- $*" ;;
+  *) exec sh -l -s -- "$@" ;;
+esac <<'${delimiter}'
+${script}
+${delimiter}
+`;
+}
 
 export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemoteServer")(
   function* (
@@ -1360,6 +1405,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     launcherId?: string | null,
   ): Effect.fn.Return<
     {
+      readonly serveScript: string | null;
       readonly remotePort: number;
       readonly remoteHost: "127.0.0.1" | "::1";
       readonly remoteServerKind: "external" | "managed" | null;
@@ -1369,15 +1415,15 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
   > {
     const stateKey = yield* remoteStateKey(target);
     const validId = validLauncherId(launcherId);
-    const launchArgs = validId === null ? stateKey : `${stateKey} ${validId}`;
+    const launchArgs = validId === null ? [stateKey] : [stateKey, validId];
     yield* Effect.logInfo("ssh.remoteServer.launch.start", {
       ...sshTargetLogFields(target),
       ...sshRunnerLogFields(runner),
       stateKey,
     });
     const result = yield* runSshCommand(target, {
-      remoteCommandArgs: remoteLoginShellArgs(launchArgs),
-      stdin: buildRemoteLaunchScript(runner),
+      remoteCommandArgs: ["sh", "-s", "--", ...launchArgs],
+      stdin: buildRemoteLoginScript(buildRemoteLaunchScript(runner)),
       timeoutMs: isNodeScriptRunner(runner)
         ? REMOTE_LAUNCH_TIMEOUT_MS
         : REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
@@ -1401,7 +1447,11 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
           }),
       ),
     );
-    if (!Number.isInteger(parsed.remotePort)) {
+    if (
+      !Number.isInteger(parsed.remotePort) ||
+      parsed.remotePort < 1 ||
+      parsed.remotePort > 65535
+    ) {
       return yield* new SshLaunchError({
         message: `SSH launch returned an invalid remote port: ${String(parsed.remotePort)}.`,
         stdout: result.stdout,
@@ -1415,6 +1465,16 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
     });
     return {
       remotePort: parsed.remotePort,
+      serveScript: parsed.serveInTunnel
+        ? buildRemoteLoginScript(`set -eu
+STATE_DIR="$HOME/.t3/ssh-launch/${stateKey}"
+echo "${validId ?? ""}" >"$STATE_DIR/launcher"
+echo "$$" >"$STATE_DIR/pid"
+echo managed >"$STATE_DIR/managed"
+exec >/dev/null
+set -- serve --host 127.0.0.1 --port ${parsed.remotePort} --no-browser --base-dir "$HOME/.t3"
+${buildRemoteT3RunnerScript(runner)}`)
+        : null,
       remoteHost: parsed.remoteHost ?? "127.0.0.1",
       remoteServerKind: parsed.serverKind ?? null,
     };
@@ -1438,8 +1498,8 @@ export const issueRemotePairingToken = Effect.fn("ssh/tunnel.issueRemotePairingT
     stateKey,
   });
   const result = yield* runSshCommand(target, {
-    remoteCommandArgs: remoteLoginShellArgs(),
-    stdin: buildRemotePairingScript(stateKey, runner),
+    remoteCommandArgs: ["sh", "-s"],
+    stdin: buildRemoteLoginScript(buildRemotePairingScript(stateKey, runner)),
     ...(isNodeScriptRunner(runner) ? {} : { timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS }),
     ...(input?.authSecret === undefined ? {} : { authSecret: input.authSecret }),
     ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
@@ -1634,6 +1694,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   readonly resolvedTarget: DesktopSshEnvironmentTarget;
   readonly remotePort: number;
   readonly remoteHost: "127.0.0.1" | "::1";
+  readonly serveScript: string | null;
   readonly localPort: number;
   readonly httpBaseUrl: string;
   readonly wsBaseUrl: string;
@@ -1689,8 +1750,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "ServerAliveInterval=15",
     "-o",
     "ServerAliveCountMax=3",
-    "-n",
-    "-N",
+    ...(input.serveScript ? ["-T"] : ["-n", "-N"]),
     "-L",
     `${input.localPort}:${remoteForwardTarget}`,
     "--",
@@ -1699,7 +1759,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
   const { controlPath, scope } = input;
   // The master's own GatewayPorts would otherwise decide the bind address.
   const controlMasterForward = `127.0.0.1:${input.localPort}:${remoteForwardTarget}`;
-  const { args, stdin } =
+  const forward =
     controlPath === null
       ? { args: directArgs, stdin: { stream: Stream.empty, endOnDone: true } }
       : {
@@ -1717,10 +1777,14 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
             controlMasterForward,
             "--",
             hostSpec,
-            "sh -c 'exec cat >/dev/null'",
+            ...(input.serveScript ? [] : ["sh -c 'exec cat >/dev/null'"]),
           ],
           stdin: "pipe" as const,
         };
+  const args = input.serveScript ? [...forward.args, "sh", "-s"] : forward.args;
+  const stdin = input.serveScript
+    ? { stream: Stream.make(new TextEncoder().encode(input.serveScript)), endOnDone: true }
+    : forward.stdin;
   const sshCommand = yield* resolveSshCommand;
   const tunnelCommand = [sshCommand, ...args];
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -2165,6 +2229,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
             resolvedTarget: input.resolvedTarget,
             remotePort,
             remoteHost: remoteLaunch.remoteHost,
+            serveScript: remoteLaunch.serveScript,
             localPort,
             httpBaseUrl,
             wsBaseUrl,
@@ -2248,6 +2313,11 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
         });
       }).pipe(Effect.ignore),
     );
+    if (options.publishTunnel) {
+      yield* options
+        .publishTunnel({ httpBaseUrl, port: localPort, pid: Number(tunnelEntry.process.pid) })
+        .pipe(Effect.provideService(Scope.Scope, entryScope));
+    }
     yield* Effect.logDebug("ssh.environment.tunnel.create.succeeded", {
       ...sshTargetLogFields(input.resolvedTarget),
       key: input.key,

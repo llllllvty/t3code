@@ -17,14 +17,16 @@ import { useAddProjectTargets } from "../../hooks/useAddProjectTargets";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { cn } from "../../lib/utils";
 import { useProjects, useQuietThreadShells } from "../../state/entities";
-import { useEnvironments } from "../../state/environments";
+import { useEnvironment, useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { openAddProjectToMachine } from "../AddProjectToMachineDialog";
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { RenameEnvironmentDialog } from "../settings/RenameEnvironmentDialog";
+import { MachineTrigger } from "./SshAgentAccess";
 import { AddEnvironmentDialog } from "../settings/AddEnvironmentDialog";
 import { Button } from "../ui/button";
-import { Menu, MenuTrigger, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
+import { Menu, MenuPopup, MenuItem, MenuSeparator } from "../ui/menu";
 
 export interface MachineContext {
   environmentId: EnvironmentId;
@@ -72,6 +74,9 @@ export function MachineBar({ context }: { context: MachineContext | null }) {
   const newThread = useNewThreadHandler();
   const gt = useGT();
   const navigate = useNavigate();
+  const primaryId = usePrimaryEnvironmentId();
+  const [renaming, setRenaming] = useState<EnvironmentId | null>(null);
+  const renameTarget = useEnvironment(renaming);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (!window.desktopBridge && environments.length < 2) return null;
@@ -132,17 +137,16 @@ export function MachineBar({ context }: { context: MachineContext | null }) {
           const canClone = addTargets.some((t) => t.environmentId === id);
           return (
             <Menu key={id}>
-              <MenuTrigger
-                render={
-                  <button
-                    type="button"
-                    aria-current={current && !automatic ? "true" : undefined}
-                    className={cn(
-                      "flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-1 whitespace-nowrap hover:bg-muted",
-                      current && !automatic && "border-foreground/25 bg-accent font-medium",
-                    )}
-                  />
+              <MachineTrigger
+                source={
+                  window.desktopBridge && primaryId !== id && target._tag === "SshConnectionTarget"
+                    ? primaryId
+                    : null
                 }
+                target={id}
+                selected={!!current && !automatic}
+                online={online}
+                rename={() => setRenaming(id)}
               >
                 <EnvironmentMachineIcon
                   kind={resolveEnvironmentMachineKind(machine.serverConfig ?? null)}
@@ -165,7 +169,7 @@ export function MachineBar({ context }: { context: MachineContext | null }) {
                 />
                 {state}
                 {online && count ? gt` · ${{ count }} running` : ""}
-              </MenuTrigger>
+              </MachineTrigger>
               <MenuPopup align="start" className="w-72">
                 <div className="px-2 py-1.5 text-xs text-muted-foreground wrap-anywhere">
                   {machine.label} · {state}
@@ -250,6 +254,20 @@ export function MachineBar({ context }: { context: MachineContext | null }) {
         >
           <PlusIcon className="size-3" /> <T>Add SSH</T>
         </Button>
+      )}
+      {renameTarget && (
+        <RenameEnvironmentDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRenaming(null);
+          }}
+          target={{
+            environmentId: renameTarget.environmentId,
+            label: renameTarget.label,
+            serverConfig:
+              renameTarget.connection.phase === "connected" ? renameTarget.serverConfig : null,
+          }}
+        />
       )}
       {adding && (
         <AddEnvironmentDialog

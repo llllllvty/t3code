@@ -124,6 +124,10 @@
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
     },
+    "./sshRoute": {
+      "types": "./src/sshRoute.ts",
+      "import": "./src/sshRoute.ts"
+    },
     "./otelEnvironment": {
       "types": "./src/otelEnvironment.ts",
       "import": "./src/otelEnvironment.ts"

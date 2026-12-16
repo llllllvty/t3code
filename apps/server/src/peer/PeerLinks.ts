@@ -40,6 +40,11 @@ import * as HttpApiClient from "effect/http-api/HttpApiClient";
 import { isLocalLoopbackHost, isTailnetHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import { SshRoute, sshRouteFile } from "@t3tools/shared/sshRoute";
+import { ServerConfig } from "../config.ts";
+import { isProcessAlive } from "../serverRuntimeState.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -151,6 +156,7 @@ interface PeerLinkRow {
   readonly fenced: number;
 }
 
+const decodeRoute = Schema.decodeUnknownEffect(SshRoute);
 const decodeUrls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const encodeUrls = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 const decodeAccess = Schema.decodeUnknownEffect(AuthMcpClientAccess);
@@ -319,11 +325,32 @@ const make = Effect.gen(function* () {
     return Option.filter(found, (peer) => peer.environmentId === environmentId);
   });
 
+  const config = yield* ServerConfig;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  // Never persist a forwarded port: it may belong to another process after
+  // reconnecting. Only the desktop tunnel owner publishes this route.
+  const sshOrigin = Effect.fn("PeerLinks.sshOrigin")(function* (id: EnvironmentId) {
+    if (config.mode !== "desktop") return null;
+    const file = path.join(config.stateDir, sshRouteFile(id));
+    const route = yield* fs.readFileString(file).pipe(Effect.flatMap(decodeRoute), Effect.option);
+    return Option.isSome(route) && isProcessAlive(route.value.pid)
+      ? `http://127.0.0.1:${route.value.port}`
+      : null;
+  });
+  const linkUrls = Effect.fn("PeerLinks.linkUrls")(function* (id: EnvironmentId, json: string) {
+    const urls = yield* decodeUrls(json);
+    if (urls.length > 0) return urls;
+    const origin = yield* sshOrigin(id);
+    return origin === null ? [] : [origin];
+  });
+
   const toLink = Effect.fn("PeerLinks.toLink")(function* (row: PeerLinkRow) {
     return {
       environmentId: EnvironmentId.make(row.environment_id),
       label: row.label,
-      urls: yield* decodeUrls(row.urls_json),
+      ...(row.urls_json === "[]" ? { sshTunnel: true } : {}),
+      urls: yield* linkUrls(EnvironmentId.make(row.environment_id), row.urls_json),
       access: yield* decodeAccess(row.access),
       linkedAt: DateTime.makeUnsafe(row.linked_at),
       // Its token predates link fencing, so the peer would not fence its work:
@@ -475,6 +502,7 @@ const make = Effect.gen(function* () {
     urls: ReadonlyArray<string>,
     environmentId: EnvironmentId,
     name: string,
+    tunnelOrigin: string | null,
   ) {
     const checked = yield* Effect.forEach(
       urls,
@@ -482,7 +510,7 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const origin = yield* peerOrigin(url);
           // Loopback is this machine, where anything may answer as the one picked.
-          if (isOwnLoopback(new URL(origin).hostname)) {
+          if (isOwnLoopback(new URL(origin).hostname) && origin !== tunnelOrigin) {
             return yield* new PeerLinkError({
               reason: "unreachable",
               message: `${origin} is this machine, not ${name}.`,
@@ -534,6 +562,29 @@ const make = Effect.gen(function* () {
     if (disabled !== undefined) {
       return yield* new PeerLinkError({ reason: "disabled", message: disabled });
     }
+    const replacing = input.sshPreviousAccess !== undefined;
+    if (replacing && (!input.sshTunnel || keepLinked)) {
+      return yield* new PeerLinkError({
+        reason: "pairing_rejected",
+        message: "Access changes require an existing SSH link.",
+      });
+    }
+    const tunnelOrigin =
+      input.sshTunnel && input.expectedEnvironmentId
+        ? yield* sshOrigin(input.expectedEnvironmentId)
+        : null;
+    if (
+      input.sshTunnel &&
+      (tunnelOrigin === null ||
+        (!replacing && input.access !== "approval-required") ||
+        input.alternateUrls?.length ||
+        input.url !== tunnelOrigin)
+    ) {
+      return yield* new PeerLinkError({
+        reason: "unreachable",
+        message: "SSH linking requires a live desktop tunnel and defaults to Supervised.",
+      });
+    }
     const urls = [input.url, ...(input.alternateUrls ?? [])];
     // The user picked a machine: link through the addresses that answer as
     // it, so one that now answers as another never receives the pairing code.
@@ -544,6 +595,7 @@ const make = Effect.gen(function* () {
             urls,
             input.expectedEnvironmentId,
             input.expectedLabel ?? input.expectedEnvironmentId,
+            tunnelOrigin,
           );
     const row = yield* readRow(peer.environmentId);
     const stored = Option.isSome(row) ? yield* toLink(row.value) : undefined;
@@ -551,6 +603,15 @@ const make = Effect.gen(function* () {
       stored !== undefined && DateTime.isGreaterThan(stored.expiresAt, yield* DateTime.now)
         ? stored
         : undefined;
+    // Automatic setup must not replace a manual grant or renew a revoked one.
+    const changed = new PeerLinkError({
+      reason: "pairing_rejected",
+      message: "The SSH link changed. Refresh the machine list and try again.",
+    });
+    if (replacing && (!stored?.sshTunnel || stored.access !== input.sshPreviousAccess))
+      return yield* changed;
+    if (input.sshTunnel && !replacing && stored !== undefined)
+      return { link: stored, alreadyLinked: true };
     if (keepLinked && current !== undefined) return { link: current, alreadyLinked: true };
     // Anything can answer as a linked machine, so an address alone renews its
     // link only where the link already reaches it, and never moves it.
@@ -583,6 +644,7 @@ const make = Effect.gen(function* () {
       environmentId: peer.environmentId,
       label: peer.label,
       urls: origins,
+      ...(input.sshTunnel ? { sshTunnel: true } : {}),
       access: input.access,
       linkedAt: now,
       expiresAt: DateTime.add(now, { seconds: issued.expires_in }),
@@ -597,8 +659,17 @@ const make = Effect.gen(function* () {
       .pipe(Effect.catch(failStorage));
     // A token no row names could never be removed.
     const previous = yield* Effect.gen(function* () {
-      const urlsJson = yield* encodeUrls(origins).pipe(Effect.catch(failStorage));
+      // An empty address list identifies a desktop-routed link.
+      const urlsJson = yield* encodeUrls(input.sshTunnel ? [] : origins).pipe(
+        Effect.catch(failStorage),
+      );
       const previous = yield* readRow(peer.environmentId);
+      // The grant can change while the remote authorization is in flight.
+      if (
+        input.sshTunnel &&
+        Option.getOrNull(previous)?.secret_name !== Option.getOrNull(row)?.secret_name
+      )
+        return yield* changed;
       yield* sql`
         INSERT INTO peer_environment_links (
           environment_id, secret_name, label, urls_json, access, linked_at, expires_at,
@@ -620,11 +691,26 @@ const make = Effect.gen(function* () {
           last_error = NULL
       `.pipe(Effect.catch(failStorage));
       return previous;
-    }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
-    // Linking again replaces the old token. A racing link may leave its own
-    // behind; it is unused either way.
+    }).pipe(
+      sql.withTransaction,
+      Effect.catchTags({ SqlError: failStorage }),
+      Effect.onError(() =>
+        Effect.gen(function* () {
+          yield* secrets.remove(secretName).pipe(Effect.ignore);
+          if (input.sshTunnel) yield* revokeAtPeer(peer.environmentId, "[]", issued.access_token);
+        }),
+      ),
+    );
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
-      yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+      if (replacing) {
+        const ended = yield* endSession(peer.environmentId, previous.value).pipe(
+          Effect.orElseSucceed(() => false),
+        );
+        if (!ended)
+          return { link: { ...linked, previousSessionUnconfirmed: true }, alreadyLinked: false };
+      } else {
+        yield* secrets.remove(previous.value.secret_name).pipe(Effect.ignore);
+      }
     }
     return { link: linked, alreadyLinked: false };
   });
@@ -697,7 +783,7 @@ const make = Effect.gen(function* () {
   /** Best effort: a peer that is gone or too old to revoke lets its session expire instead. */
   const revokeAtPeer = Effect.fn("PeerLinks.revokeAtPeer")(
     function* (environmentId: EnvironmentId, urlsJson: string, token: string) {
-      const urls = yield* decodeUrls(urlsJson);
+      const urls = yield* linkUrls(environmentId, urlsJson);
       // A race over no addresses never settles.
       if (urls.length === 0) return false;
       yield* Effect.raceAll(
@@ -723,6 +809,31 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const endSession = Effect.fn("PeerLinks.endSession")(function* (
+    environmentId: EnvironmentId,
+    row: Pick<PeerLinkRow, "secret_name" | "urls_json">,
+  ) {
+    // Unreadable only skips the revocation; the secret is still removed below.
+    const token = yield* secrets
+      .get(row.secret_name)
+      .pipe(
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not read the unlinked peer's token", { cause }).pipe(
+            Effect.as(Option.none()),
+          ),
+        ),
+      );
+    yield* secrets.remove(row.secret_name).pipe(Effect.catch(failStorage));
+    if (Option.isSome(token)) {
+      return yield* revokeAtPeer(
+        environmentId,
+        row.urls_json,
+        new TextDecoder().decode(token.value),
+      );
+    }
+    return false;
+  });
+
   const unlink: PeerLinks["Service"]["unlink"] = Effect.fn("PeerLinks.unlink")(
     function* (environmentId) {
       const deleted = yield* sql<{ secret_name: string; urls_json: string }>`
@@ -730,26 +841,7 @@ const make = Effect.gen(function* () {
         RETURNING secret_name, urls_json
       `.pipe(Effect.catch(failStorage));
       let endedThere = false;
-      for (const row of deleted) {
-        // Unreadable only skips the revocation; the secret is still removed below.
-        const token = yield* secrets
-          .get(row.secret_name)
-          .pipe(
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not read the unlinked peer's token", { cause }).pipe(
-                Effect.as(Option.none()),
-              ),
-            ),
-          );
-        yield* secrets.remove(row.secret_name).pipe(Effect.catch(failStorage));
-        if (Option.isSome(token)) {
-          endedThere = yield* revokeAtPeer(
-            environmentId,
-            row.urls_json,
-            new TextDecoder().decode(token.value),
-          );
-        }
-      }
+      for (const row of deleted) endedThere = yield* endSession(environmentId, row);
       return { removed: deleted.length > 0, endedThere };
     },
   );
@@ -813,7 +905,10 @@ const make = Effect.gen(function* () {
       if (Option.isNone(answered)) {
         return yield* new PeerLinkError({
           reason: "unreachable",
-          message: `${link.label} did not answer at ${link.urls.join(", ")}.`,
+          message:
+            link.urls.length === 0
+              ? `Connect ${link.label} over SSH first.`
+              : `${link.label} did not answer at ${link.urls.join(", ")}.`,
         });
       }
       const { url, peer } = answered.value;

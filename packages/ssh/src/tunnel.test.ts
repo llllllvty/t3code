@@ -104,11 +104,6 @@ function commandArgs(command: ChildProcess.Command): ReadonlyArray<string> {
 
 const ARCHIVE = { archiveVersion: "1.2.3-preview.20260911.4" } as const;
 
-// The launch's POSIX bootstrap without the account login shell around it, so the
-// test machine's login profile cannot move HOME.
-const launchStateKey = (command: ChildProcess.Command) =>
-  /exec sh -s -- ([^"]+)"/u.exec(commandArgs(command).join(" "))?.[1];
-
 describe("ssh tunnel scripts", () => {
   it("rejects archive versions that are not a single exact version segment", () => {
     for (const archiveVersion of [
@@ -240,6 +235,28 @@ describe("ssh tunnel scripts", () => {
     }
   });
 
+  it.effect(
+    "keeps Windows shell metacharacters off the command line and runs the server in the tunnel",
+    () =>
+      Effect.gen(function* () {
+        const target = { alias: "winbox", hostname: "winbox", username: null, port: null };
+        const spawner = ChildProcessSpawner.make((command) =>
+          Effect.sync(() => {
+            const args = commandArgs(command);
+            const remote = args.slice(args.indexOf(target.alias) + 1);
+            assert.match(remote.join(" "), /^sh -s -- [a-f0-9]{16}$/u);
+            return makeSuccessfulProcess(
+              '{"remotePort":3774,"serveInTunnel":true,"serverKind":"managed"}\n',
+            );
+          }),
+        );
+        const result = yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, ARCHIVE).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        assert.include(result.serveScript ?? "", "serve --host 127.0.0.1 --port 3774 --no-browser");
+      }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
       alias: "devbox",
@@ -336,7 +353,11 @@ describe("ssh tunnel scripts", () => {
               },
               stdin: {
                 stream: Stream.make(
-                  new TextEncoder().encode('printf "%s:%s" "${T3_SSH_LOGIN_ENV:-missing}" "$1"'),
+                  new TextEncoder().encode(
+                    SshTunnel.buildRemoteLoginScript(
+                      'printf "%s:%s" "${T3_SSH_LOGIN_ENV:-missing}" "$1"',
+                    ),
+                  ),
                 ),
                 endOnDone: true,
               },
@@ -895,7 +916,7 @@ describe("ssh tunnel scripts", () => {
               }
               return tunnel;
             }
-            if (args.includes("-c")) {
+            if (args.includes("-s") && args.at(-1) !== "-s") {
               if (isTarget) {
                 launches += 1;
                 remoteRunning = true;
@@ -1095,6 +1116,9 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
       const fakeServer = `${root}/fake-t3.cjs`;
       yield* fs.makeDirectory(home, { recursive: true });
       yield* fs.writeFileString(fakeServer, FAKE_SERVER);
+      // Prevent system login profiles from changing the temporary HOME.
+      yield* fs.writeFileString(`${root}/bash`, '#!/bin/sh\nexec /bin/bash --noprofile "$@"\n');
+      yield* fs.chmod(`${root}/bash`, 0o755);
       // Runs the remote command locally under the temp HOME. setsid keeps a launched server alive
       // when the command's process group goes away, as sshd would.
       const sshAsLocalShell = ChildProcessSpawner.make((command) => {
@@ -1102,15 +1126,11 @@ server.listen(Number(flag("--port") ?? 0), host, () => {
           return realSpawner.spawn(command);
         }
         if (command.args.includes("-G")) return Effect.succeed(makeSuccessfulProcess(""));
-        const stateKey = launchStateKey(command);
-        const remoteArgs =
-          stateKey === undefined
-            ? command.args.slice(command.args.indexOf("--") + 2)
-            : ["sh", "-s", "--", ...stateKey.split(" ")];
+        const remoteArgs = command.args.slice(command.args.indexOf("--") + 2);
         return realSpawner.spawn(
           ChildProcess.make("setsid", ["-w", ...remoteArgs], {
             ...command.options,
-            env: { PATH: process.env.PATH ?? "", HOME: home },
+            env: { PATH: process.env.PATH ?? "", HOME: home, SHELL: `${root}/bash` },
             extendEnv: false,
           }),
         );

@@ -650,6 +650,12 @@ export function AddEnvironmentDialog({
             />
           </label>
         </div>
+        <p className="text-xs text-muted-foreground">
+          <T>
+            Local conversations can delegate tasks to this SSH machine with Supervised access.
+            Manage or revoke the link in Connections.
+          </T>
+        </p>
         {error || discoveredSshHostsError ? (
           <Alert variant="error">
             <AlertDescription>{error ?? discoveredSshHostsError}</AlertDescription>
