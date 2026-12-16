@@ -1247,6 +1247,7 @@ const AUTH_ACCESS_WS_RPC_TAGS = [WS_METHODS.subscribeAuthAccess] as const;
 export const AuthAccessWsRpcGroup = pickServerWsRpcGroup(AUTH_ACCESS_WS_RPC_TAGS);
 
 const ORCHESTRATION_READ_WS_RPC_TAGS = [
+  ORCHESTRATION_V2_WS_METHODS.getSharedForkSync,
   ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
   ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
@@ -2977,6 +2978,17 @@ export const layerOrchestrationReadWsRpc = OrchestrationReadWsRpcGroup.toLayer(
       },
     );
     return OrchestrationReadWsRpcGroup.of({
+      [ORCHESTRATION_V2_WS_METHODS.getSharedForkSync]: ({ threadId }) =>
+        threadManagement.getSharedForkSync(threadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestrationV2GetThreadProjectionError({
+                threadId,
+                message: "Failed to check shared fork sync",
+                cause,
+              }),
+          ),
+        ),
       [ORCHESTRATION_V2_WS_METHODS.getThreadFamily]: (input) =>
         readOmittableShellRows(
           { location: "active", familyOf: input.threadId },

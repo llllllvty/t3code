@@ -737,7 +737,7 @@ export function resolveThreadStatusPresentation(
               ? gt({ context: "thread status: working on a goal" })`Goal`
               : gt({ context: "thread status" })`Working`,
         icon: "working" as const,
-        className: "text-info-foreground",
+        className: "rounded bg-warning/15 px-1 font-semibold text-warning-foreground",
       }
     : input.status === "waiting"
       ? {
@@ -864,6 +864,7 @@ export function ThreadTopStatusLabel(props: {
 }
 
 type SidebarThreadRowProps = {
+  runningForkCount?: number;
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
@@ -1300,9 +1301,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       </span>
     ) : null;
 
+  const count = props.runningForkCount ?? 0;
+  const forkActivity = count
+    ? gt`${plural({ count }, { one: part`${n} fork running`, other: part`${n} forks running` })}`
+    : null;
+  const ownStatus = pendingSync ? gt`Pending` : (topStatus?.label ?? null);
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: pendingSync ? gt`Pending` : (topStatus?.label ?? null),
+    statusLabel: forkActivity ? [ownStatus, forkActivity].filter(Boolean).join(", ") : ownStatus,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1335,45 +1341,56 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       )}
     />
   ) : (
-    <span
-      ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
-      className={cn(
-        "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
-        sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
-        shouldRecede ? "font-normal" : "font-medium",
-        isRegeneratingTitle
-          ? "relative truncate text-muted-foreground"
-          : variant !== "slim"
-            ? cn(
-                titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
-                shouldRecede
-                  ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
-                  : status === "failed" && !isUnread && !isWoke
-                    ? "text-sidebar-foreground/95"
-                    : "text-sidebar-foreground",
-              )
-            : cn(
-                "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
-                shouldRecede
-                  ? "text-secondary-label"
-                  : props.isActive ||
-                      isWoke ||
-                      status === "input" ||
-                      status === "action" ||
-                      status === "request"
-                    ? "text-foreground"
-                    : isUnread
-                      ? "text-muted-foreground"
-                      : "text-secondary-label/70",
-              ),
+    <>
+      {forkActivity && (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-warning/20 px-1.5 align-middle text-xs font-semibold whitespace-nowrap text-warning-foreground">
+          <span
+            aria-hidden
+            className="size-1.5 rounded-full bg-warning motion-safe:animate-pulse"
+          />
+          {forkActivity}
+        </span>
       )}
-      dir={textDirection(thread.title)}
-    >
-      {thread.title}
-      {isRegeneratingTitle ? (
-        <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
-      ) : null}
-    </span>
+      <span
+        ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
+        className={cn(
+          "min-w-0 text-start text-sm transition-opacity motion-reduce:transition-none",
+          sidebarRowItemFlexClassName({ id: "title", form: null, key: "title" }, titleStretches),
+          shouldRecede ? "font-normal" : "font-medium",
+          isRegeneratingTitle
+            ? "relative truncate text-muted-foreground"
+            : variant !== "slim"
+              ? cn(
+                  titleWraps ? "line-clamp-2 break-words whitespace-normal" : "truncate",
+                  shouldRecede
+                    ? "text-sidebar-foreground/75 group-hover/sidebar-row:text-sidebar-foreground group-focus-visible/sidebar-row:text-sidebar-foreground"
+                    : status === "failed" && !isUnread && !isWoke
+                      ? "text-sidebar-foreground/95"
+                      : "text-sidebar-foreground",
+                )
+              : cn(
+                  "truncate group-focus-within/sidebar-row:text-foreground group-hover/sidebar-row:text-foreground",
+                  shouldRecede
+                    ? "text-secondary-label"
+                    : props.isActive ||
+                        isWoke ||
+                        status === "input" ||
+                        status === "action" ||
+                        status === "request"
+                      ? "text-foreground"
+                      : isUnread
+                        ? "text-muted-foreground"
+                        : "text-secondary-label/70",
+                ),
+        )}
+        dir={textDirection(thread.title)}
+      >
+        {thread.title}
+        {isRegeneratingTitle ? (
+          <ActivityShimmerOverlay className="truncate">{thread.title}</ActivityShimmerOverlay>
+        ) : null}
+      </span>
+    </>
   );
 
   const prBadgeShape = useSharedThreadPullRequestBadge(

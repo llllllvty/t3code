@@ -3841,6 +3841,7 @@ const decodeWireThreadFamily = Schema.decodeUnknownEffect(
 
 const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(function* (input: {
   readonly id: ThreadId;
+  readonly groupId?: ThreadId;
   readonly projectId: ProjectId;
   readonly instanceId: ProviderInstanceId;
   readonly parentThreadId?: ThreadId | null;
@@ -3861,6 +3862,7 @@ const seedOmittableShellThread = Effect.fn("test.seedOmittableShellThread")(func
     runtimeMode: "full-access",
     worktreePath: input.worktreePath ?? null,
     lineage: {
+      ...(input.groupId ? { sharedFork: { groupId: input.groupId, afterOrdinal: 0 } } : {}),
       parentThreadId,
       relationshipToParent: parentThreadId === null ? null : "subagent",
       rootThreadId: input.rootThreadId ?? input.id,
@@ -3940,7 +3942,9 @@ const makeOmittableShellWireCaller = Effect.fn("test.makeOmittableShellWireCalle
   const write = yield* Deferred.await(receive);
   let nextRequestId = 1;
   return Effect.fn("test.callOmittableShellWire")(function* (
-    tag: typeof ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
+    tag:
+      | typeof ORCHESTRATION_V2_WS_METHODS.getThreadFamily
+      | typeof ORCHESTRATION_V2_WS_METHODS.getSharedForkSync,
     payload: unknown,
   ) {
     const id = String(nextRequestId++);
@@ -4022,6 +4026,126 @@ it.effect(
         compactDecoded.threads.map((thread) => thread.id).toSorted(),
         [activeChildId, rootId].toSorted(),
       );
+    }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
+);
+
+it.effect(
+  "getSharedForkSync reports pending, failed and acknowledged replies without returning chat content",
+  () =>
+    Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const target = ThreadId.make("target");
+      const peer = ThreadId.make("peer");
+      const instanceId = ProviderInstanceId.make("codex");
+      const group = { projectId: ProjectId.make("project"), instanceId, groupId: target };
+      yield* seedOmittableShellThread({ ...group, id: target });
+      yield* seedOmittableShellThread({ ...group, id: peer });
+      const now = DateTime.makeUnsafe("2026-10-23T00:00:01.000Z");
+      const runId = RunId.make("peer-run");
+      const question = MessageId.make("question");
+      const run = {
+        id: runId,
+        threadId: peer,
+        ordinal: 1,
+        providerInstanceId: instanceId,
+        modelSelection: { instanceId, model: "gpt-5.4" },
+        providerThreadId: null,
+        userMessageId: question,
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: now,
+        checkpointId: null,
+        contextHandoffId: null,
+      } as const;
+      const base = {
+        threadId: peer,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      } as const;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("peer-run-created"),
+            threadId: peer,
+            type: "run.created",
+            occurredAt: now,
+            payload: run,
+          },
+          {
+            id: EventId.make("ask"),
+            threadId: peer,
+            type: "turn-item.updated",
+            occurredAt: now,
+            payload: {
+              ...base,
+              id: TurnItemId.make("ask"),
+              ordinal: 1,
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              messageId: question,
+              inputIntent: "turn_start",
+              text: "Question",
+              attachments: [],
+            },
+          },
+          {
+            id: EventId.make("answer"),
+            threadId: peer,
+            type: "turn-item.updated",
+            occurredAt: now,
+            payload: {
+              ...base,
+              id: TurnItemId.make("answer"),
+              ordinal: 2,
+              type: "assistant_message",
+              messageId: MessageId.make("reply"),
+              text: "Answer",
+              streaming: false,
+            },
+          },
+        ],
+      });
+      const call = yield* makeOmittableShellWireCaller();
+      const read = () => call(ORCHESTRATION_V2_WS_METHODS.getSharedForkSync, { threadId: target });
+      assert.deepEqual(yield* read(), [{ threadId: peer, pending: 1, failed: false }]);
+      for (const status of ["failed", "completed"] as const) {
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(status),
+              threadId: target,
+              type: "run.created",
+              occurredAt: now,
+              payload: {
+                ...run,
+                id: RunId.make(status),
+                ordinal: status === "failed" ? 1 : 2,
+                threadId: target,
+                userMessageId: MessageId.make(status),
+                sharedForkRunIds: [runId],
+                status,
+              },
+            },
+          ],
+        });
+        assert.deepEqual(
+          yield* read(),
+          status === "failed" ? [{ threadId: peer, pending: 1, failed: true }] : [],
+        );
+      }
     }).pipe(Effect.provide(Layer.fresh(ReplayTestLayer)), Effect.scoped),
 );
 

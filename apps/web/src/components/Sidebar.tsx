@@ -1190,6 +1190,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         );
   // Search and pinned/attention rows keep direct access to individual forks.
   const forkRoots = new Map<string, string>();
+  const runningForks = new Map<string, number>();
   if (!isSearchingThreads) {
     const roots = new Map(
       listedThreads
@@ -1201,13 +1202,18 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         t.lineage.relationshipToParent !== "fork" ||
         t.lineage.sideChat ||
         t.lineage.workflowStep ||
-        t.pinnedAt ||
+        t.archivedAt ||
+        t.deletedAt ||
         t.hasPendingApprovals ||
         t.hasPendingUserInput
       )
         continue;
       const rootKey = scopedThreadKey(scopeThreadRef(t.environmentId, t.lineage.rootThreadId));
-      if (roots.get(rootKey)?.projectId === t.projectId) forkRoots.set(threadShellKey(t), rootKey);
+      if (roots.get(rootKey)?.projectId !== t.projectId) continue;
+      if (t.remoteWorking || (t.runtime?.status ?? t.latestRun?.status) === "running") {
+        runningForks.set(rootKey, (runningForks.get(rootKey) ?? 0) + 1);
+      }
+      if (!t.pinnedAt) forkRoots.set(threadShellKey(t), rootKey);
     }
   }
   const routeAncestorKey =
@@ -3841,6 +3847,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
+                          runningForkCount={runningForks.get(threadKey) ?? 0}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
                           sortableDisabled={

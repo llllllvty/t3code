@@ -1310,6 +1310,17 @@ describe("sidebar thread card layout", () => {
     vi.mocked(useQuietThreadShells).mockReturnValue([
       workingWithSubagents,
       workingWithoutSubagents,
+      {
+        ...workingWithoutSubagents,
+        id: ThreadId.make("running-fork"),
+        title: "Running fork",
+        lineage: {
+          ...workingWithoutSubagents.lineage,
+          parentThreadId: workingWithSubagents.id,
+          rootThreadId: workingWithSubagents.id,
+          relationshipToParent: "fork",
+        },
+      },
     ]);
     vi.mocked(useThreadRouteTarget).mockReturnValue(null);
     vi.mocked(useHandleNewThread).mockReturnValue({
@@ -1344,6 +1355,8 @@ describe("sidebar thread card layout", () => {
     const withoutBadgeRow = screen.container.querySelector<HTMLElement>(
       '[data-thread-item$="thread-working-solo"]',
     )!;
+    expect(withBadgeRow.textContent).toContain("1 fork running");
+    expect(withoutBadgeRow.textContent).not.toContain("fork running");
 
     const badge = withBadgeRow.querySelector('[role="img"][aria-label="4 subagents running"]');
     expect(badge).not.toBeNull();

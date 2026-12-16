@@ -1,10 +1,10 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { useThreadRenameEditor } from "../ThreadRename";
-import { SharedForkDisclosure } from "./SharedForkUpdates";
+import { ForkSyncBadge, SharedForkDisclosure } from "./SharedForkUpdates";
 import { ForkList } from "./ForkNavigation";
 
 const family = ["original", "child"].map((id, i) => ({
@@ -14,7 +14,14 @@ const family = ["original", "child"].map((id, i) => ({
   updatedAt: "2026-12-15T09:30:00Z",
   createdAt: "2026-12-15T09:00:00Z",
   runtime: null,
-  latestRun: null,
+  latestRun: {
+    runId: RunId.make(id),
+    requestedAt: "2026-12-15T09:00:00Z",
+    assistantMessageId: null,
+    status: i ? ("running" as const) : ("completed" as const),
+    startedAt: "2026-12-15T09:01:00Z",
+    completedAt: i ? null : "2026-12-15T09:30:00Z",
+  },
   hasPendingApprovals: false,
   hasPendingUserInput: false,
   lineage: {
@@ -47,6 +54,12 @@ it("keeps rows still on selection and renames the intended fork without navigati
   }
   const view = (id: string) => <View id={id} />;
   await using screen = await render(view("original"));
+  const completed = screen.getByText("completed").element();
+  const running = screen.getByText("running").element();
+  expect(completed.classList.contains("text-success-foreground")).toBe(true);
+  expect(completed.previousElementSibling?.classList.contains("bg-success")).toBe(true);
+  expect(running.classList.contains("text-warning-foreground")).toBe(true);
+  expect(running.previousElementSibling?.classList.contains("bg-warning")).toBe(true);
   const position = () =>
     Array.from(document.querySelectorAll("nav time"), (el) => el.getBoundingClientRect().top);
   const before = position();
@@ -66,11 +79,20 @@ it("keeps rows still on selection and renames the intended fork without navigati
 });
 
 it("shows just the shared status until clicked and collapses on a thread switch", async () => {
-  const view = (id: string) => <SharedForkDisclosure key={id} peers={[<p key="reply">Reply</p>]} />;
+  const view = (id: string) => (
+    <SharedForkDisclosure
+      key={id}
+      sync={<ForkSyncBadge data={[]} error={null} />}
+      peers={[<p key="reply">Reply</p>]}
+    />
+  );
   await using screen = await render(view("original"));
   const status = screen.getByText("Shared Fork · 1 linked chat");
-  const hint = screen.getByText("New replies are included with your next message.");
+  const hint = screen.getByText(
+    "New replies are marked synced after your next regular message completes successfully.",
+  );
   await expect.element(status).toBeVisible();
+  await expect.element(screen.getByText("Synced")).toBeVisible();
   const surface = status.element().closest("details")!;
   expect(getComputedStyle(surface).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   await expect.element(hint).not.toBeVisible();
@@ -81,4 +103,24 @@ it("shows just the shared status until clicked and collapses on a thread switch"
   await status.click();
   await screen.rerender(view("child"));
   await expect.element(hint).not.toBeVisible();
+});
+
+it("distinguishes incoming sync from task completion and loading", async () => {
+  const first = ThreadId.make("first");
+  const second = ThreadId.make("second");
+  const data = [
+    { threadId: first, pending: 1, failed: false },
+    { threadId: second, pending: 1, failed: true },
+  ];
+  const badge = (peerId: ThreadId) => <ForkSyncBadge data={data} error={null} peerId={peerId} />;
+  await using screen = await render(badge(first));
+  expect(screen.container.textContent).toBe("Pending");
+  await screen.rerender(badge(second));
+  expect(screen.container.textContent).toBe("Sync failed");
+  await screen.rerender(badge(ThreadId.make("third")));
+  expect(screen.container.textContent).toBe("Synced");
+  await screen.rerender(<ForkSyncBadge data={null} error={null} />);
+  expect(screen.container.textContent).toBe("Checking…");
+  await screen.rerender(<ForkSyncBadge data={[]} error="unavailable" />);
+  expect(screen.container.textContent).toBe("Sync failed");
 });

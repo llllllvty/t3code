@@ -148,12 +148,20 @@ export function ForkList({
                 <span
                   className={cn(
                     "size-1.5 shrink-0 rounded-full bg-muted-foreground/50",
-                    status === "running" && "bg-info",
-                    status === "waiting" && "bg-warning",
+                    status === "completed" && "bg-success",
+                    (status === "running" || status === "waiting") && "bg-warning",
                     status === "failed" && "bg-error",
                   )}
                 />
-                <span className="truncate capitalize">{status}</span>
+                <span
+                  className={cn(
+                    "truncate capitalize",
+                    status === "completed" && "font-medium text-success-foreground",
+                    status === "running" && "font-medium text-warning-foreground",
+                  )}
+                >
+                  {status}
+                </span>
                 {linked && <Link2Icon className="size-3.5 shrink-0" aria-label={gt`Linked`} />}
                 <time className="ml-auto shrink-0 tabular-nums" dateTime={t.updatedAt}>
                   {new Date(t.updatedAt).toLocaleTimeString([], {

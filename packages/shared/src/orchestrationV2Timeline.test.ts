@@ -8,6 +8,7 @@ import {
   looksLikeInterimNarration,
   sharedForkBoundary,
   sharedForkExchanges,
+  sharedForkSyncSummary,
 } from "./orchestrationV2Timeline.ts";
 
 const runId = RunId.make("run:timeline-visibility");
@@ -285,4 +286,26 @@ describe("shared forks", () => {
       [],
     );
   });
+});
+
+it("scopes failed delivery to outstanding replies and clears it on retry", () => {
+  const first = ThreadId.make("first");
+  const second = ThreadId.make("second");
+  const outstanding = [
+    { threadId: first, runId },
+    { threadId: second, runId: otherRunId },
+  ];
+  const failed = { ordinal: 2, status: "failed" as const, sharedForkRunIds: [runId] };
+  expect(sharedForkSyncSummary([failed], outstanding)).toEqual([
+    { threadId: first, pending: 1, failed: true },
+    { threadId: second, pending: 1, failed: false },
+  ]);
+  expect(
+    sharedForkSyncSummary([{ ...failed, ordinal: 3, status: "running" }, failed], outstanding)[0]
+      ?.failed,
+  ).toBe(false);
+  expect(
+    sharedForkSyncSummary([{ ...failed, status: "rolled_back" }], outstanding)[0]?.failed,
+  ).toBe(false);
+  expect(sharedForkSyncSummary([failed], [])).toEqual([]);
 });

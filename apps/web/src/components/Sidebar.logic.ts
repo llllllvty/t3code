@@ -1341,8 +1341,8 @@ export function resolveThreadStatusPill(input: {
   ) {
     return {
       label: msg("Working"),
-      colorClass: "text-sky-600 dark:text-sky-300/80",
-      dotClass: "bg-sky-500 dark:bg-sky-300/80",
+      colorClass: "text-warning-foreground",
+      dotClass: "bg-warning",
       pulse: true,
     };
   }

@@ -1,3 +1,4 @@
+import { sharedForkSyncSummary } from "@t3tools/shared/orchestrationV2Timeline";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -557,6 +558,9 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly itemId: TurnItemId;
   }) => Effect.Effect<OrchestrationV2TurnItem | null, OrchestratorV2Error>;
+  readonly getSharedForkSync: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReturnType<typeof sharedForkSyncSummary>, OrchestratorProjectionError>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -19960,6 +19964,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         );
     }),
+    getSharedForkSync: Effect.fn("OrchestratorV2.getSharedForkSync")(
+      function* (threadId: ThreadId) {
+        const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+        if (thread.deletedAt !== null || !thread.lineage.sharedFork) return [];
+        const pending = yield* projectionStore.getSharedForkUpdates(thread, runs);
+        return sharedForkSyncSummary(runs, pending);
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+        ),
+    ),
     getThreadRecords: Effect.fn("OrchestratorV2.getThreadRecords")(
       function (threadId, fields, filter) {
         return projectionStore

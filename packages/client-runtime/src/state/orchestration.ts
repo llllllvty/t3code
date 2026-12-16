@@ -84,6 +84,13 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     });
   };
   return {
+    sharedForkSync: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:shared-fork-sync",
+      idleTtlMs: 0,
+      staleTimeMs: 0,
+      execute: ({ threadId }: { threadId: ThreadId; revision: string }) =>
+        request(ORCHESTRATION_V2_WS_METHODS.getSharedForkSync, { threadId }),
+    }),
     threadTitles: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-titles",
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadTitles,

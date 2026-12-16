@@ -1,5 +1,7 @@
 import type {
   OrchestrationV2AppThreadLineage,
+  ThreadId,
+  RunId,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2RunAttempt,
@@ -209,4 +211,26 @@ export function sharedForkBoundary(
     peer.sharedFork.afterOrdinal,
     target.parentThreadId === peerId ? (link.parentThroughOrdinal ?? 0) : 0,
   );
+}
+
+/** Only outstanding replies are reported. A later retry supersedes an earlier failure. */
+export function sharedForkSyncSummary(
+  runs: readonly Pick<OrchestrationV2Run, "ordinal" | "status" | "sharedForkRunIds">[],
+  pending: readonly { threadId: ThreadId; runId: RunId }[],
+) {
+  const attempts = new Map<RunId, (typeof runs)[number]>();
+  for (const run of runs) {
+    if (run.status === "rolled_back") continue;
+    for (const id of run.sharedForkRunIds ?? []) {
+      if ((attempts.get(id)?.ordinal ?? -1) < run.ordinal) attempts.set(id, run);
+    }
+  }
+  const peers = new Map<ThreadId, { threadId: ThreadId; pending: number; failed: boolean }>();
+  for (const { threadId, runId } of pending) {
+    const row = peers.get(threadId) ?? { threadId, pending: 0, failed: false };
+    row.pending++;
+    row.failed ||= attempts.get(runId)?.status === "failed";
+    peers.set(threadId, row);
+  }
+  return [...peers.values()];
 }
