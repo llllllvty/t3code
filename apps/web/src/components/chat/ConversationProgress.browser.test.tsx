@@ -1,13 +1,23 @@
 import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { act, render } from "../../../test/render";
-import { ProgressCard, progressStatus } from "./ConversationProgress";
+import * as DateTime from "effect/DateTime";
+import {
+  RunId,
+  TurnItemId,
+  ThreadId,
+  MessageId,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import { ProgressCard, progressStatus, workUpdates } from "./ConversationProgress";
 
 it("shows a task without adding an empty disclosure or a duplicate title", async () => {
   await using _screen = await render(
     <ProgressCard
       label="Codex"
       title="Review patch"
+      machine="Build workstation"
       status="running"
       verbose
       steps={[]}
@@ -15,6 +25,7 @@ it("shows a task without adding an empty disclosure or a duplicate title", async
       onOpen={undefined}
     />,
   );
+  expect(document.body.textContent).toContain("Build workstation");
   expect(document.body.textContent?.match(/Review patch/g)).toHaveLength(1);
   expect(document.querySelector("button[aria-expanded]")).toBeNull();
   expect(document.body.textContent).not.toContain("Recent activity");
@@ -32,7 +43,7 @@ it.each([true, false])(
           verbose={verbose}
           onOpen={onOpen}
           error={false}
-          title="Implementation"
+          title={"Implementation " + "远端任务标题".repeat(12)}
           steps={[
             { id: "a", text: "Plan " + "x".repeat(100), status: "completed" },
             { id: "b", text: "Implement", status: "running" },
@@ -42,6 +53,9 @@ it.each([true, false])(
     );
     const panel = document.querySelector<HTMLElement>("[data-test-progress]")!;
     expect(panel.scrollWidth).toBe(panel.clientWidth);
+    const title = panel.querySelector("p")!;
+    expect(title.scrollHeight).toBeGreaterThan(title.clientHeight);
+    expect(getComputedStyle(title).paddingBottom).toBe("0px");
     const content = () => document.body.textContent ?? "";
     expect(content()).toContain("Needs approval");
     expect(content()).toContain("1/2");
@@ -67,4 +81,83 @@ it("distinguishes child requests, live run changes and terminal outcomes", () =>
   expect(progressStatus(agent, undefined, "failed")).toBe("failed");
   expect(progressStatus({ status: "idle", parked: true }, undefined, undefined)).toBe("waiting");
   expect(progressStatus({ status: "completed" }, undefined, "running")).toBe("completed");
+});
+
+it("keeps an active command alongside recent actions without inventing plan totals", async () => {
+  const runId = RunId.make("work-run");
+  const at = (second: number) =>
+    DateTime.makeUnsafe(`2026-09-04T12:00:${String(second).padStart(2, "0")}.000Z`);
+  const base = (id: string, second: number) => ({
+    id: TurnItemId.make(id),
+    threadId: ThreadId.make("work-thread"),
+    runId,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: second,
+    status: "completed" as const,
+    title: null,
+    startedAt: at(second),
+    completedAt: at(second),
+    updatedAt: at(second),
+  });
+  const visible = (item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem => ({
+    position: item.ordinal,
+    visibility: "local",
+    sourceThreadId: item.threadId,
+    sourceItemId: item.id,
+    item,
+  });
+
+  const items = [
+    visible({
+      ...base("live", 0),
+      type: "command_execution",
+      input: "git status",
+      status: "running",
+      completedAt: null,
+    }),
+    ...Array.from({ length: 6 }, (_, i) =>
+      visible({
+        ...base(String(i), i + 1),
+        type: "command_execution",
+        input: "node test.js",
+        output: "hidden",
+      }),
+    ),
+    visible({
+      ...base("update", 7),
+      type: "assistant_message",
+      phase: "commentary",
+      streaming: false,
+      messageId: MessageId.make("message"),
+      text: "Checking the build.",
+    }),
+    visible({
+      ...base("other", 8),
+      runId: RunId.make("other"),
+      type: "command_execution",
+      input: "other",
+    }),
+  ];
+  const work = workUpdates(items, runId);
+  expect(work.steps.map((step) => step.id)).toEqual(["live", "5", "4", "3", "2"]);
+  await using screen = await render(
+    <ProgressCard
+      label="Codex"
+      title="Benchmark"
+      status="running"
+      verbose
+      error={false}
+      onOpen={undefined}
+      {...work}
+    />,
+  );
+  expect(screen.container.textContent).toContain("Work updates");
+  expect(screen.container.textContent).toContain("Checking the build.");
+  expect(screen.container.textContent).toContain("git");
+  expect(screen.container.textContent).not.toContain("hidden");
+  expect(screen.container.textContent).not.toContain("4/5");
 });

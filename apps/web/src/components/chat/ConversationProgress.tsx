@@ -1,12 +1,16 @@
+import { commandProgramName } from "@t3tools/client-runtime/work-log/command-label";
+import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 import { useState } from "react";
 import { T, msg, useGT, useMessages } from "gt-react";
-import { ChevronRightIcon, ArrowUpRightIcon } from "lucide-react";
+import { ChevronRightIcon, ArrowUpRightIcon, ServerIcon } from "lucide-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { deriveThreadActivityRun } from "@t3tools/client-runtime/state/thread-execution";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import type { ScopedThreadRef, OrchestrationV2Subagent, RunId, ThreadId } from "@t3tools/contracts";
-import { useQuietThreadProjection, useThreadError } from "../../state/entities";
-import { findLatestTaskList, type TaskListPlan } from "../../session-logic";
+import { useThreadProjection, useThreadError } from "../../state/entities";
+import { useEnvironment } from "../../state/environments";
+import { useLinkedThreadOpener } from "../../state/linkedThreadView";
+import { findLatestTaskList } from "../../session-logic";
 
 const labels = {
   queued: msg("Queued"),
@@ -62,7 +66,7 @@ export function ConversationProgress({
         return (
           <ProgressRow
             key={agent.id}
-            threadRef={id ? scopeThreadRef(threadRef.environmentId, id) : null}
+            parent={threadRef}
             agent={agent}
             request={id ? requests?.get(id) : undefined}
             verbose={verbose}
@@ -85,69 +89,141 @@ export function progressStatus(
   return runStatus ?? agent?.status ?? "running";
 }
 
+type WorkStep = { id: string; text: string; status: Status };
+
+// These are observed actions, not a plan. A long-running action can outlive newer commands.
+export function workUpdates(items: readonly OrchestrationV2ProjectedTurnItem[], runId: RunId) {
+  const active: WorkStep[] = [];
+  const recent: WorkStep[] = [];
+  let update = "";
+  for (let index = items.length - 1; index >= 0; index--) {
+    const { item } = items[index]!;
+    if (item.runId !== runId) continue;
+    if (
+      item.type === "assistant_message" &&
+      item.phase === "commentary" &&
+      !item.streaming &&
+      !update
+    ) {
+      update = item.text.trim().split("\n", 1)[0] ?? "";
+      continue;
+    }
+    const live =
+      item.status === "running" || item.status === "waiting" || item.status === "pending";
+    if (!live && recent.length >= 4) continue;
+    let text: string;
+    switch (item.type) {
+      case "command_execution":
+        text = item.title || commandProgramName(item.input) || "Shell command";
+        break;
+      case "file_change":
+        text = item.title || item.fileName;
+        break;
+      case "file_search":
+        text = item.title || "File search";
+        break;
+      case "web_search":
+        text = item.title || "Web search";
+        break;
+      case "dynamic_tool":
+        text = item.title || item.toolName || "Tool call";
+        break;
+      default:
+        continue;
+    }
+    (live ? active : recent).push({ id: item.id, text, status: item.status });
+  }
+  return { update, steps: [...active, ...recent] };
+}
+
 function ProgressRow({
-  threadRef,
+  parent,
   agent,
   request,
   verbose,
   onOpen,
 }: {
-  threadRef: ScopedThreadRef | null;
+  parent: ScopedThreadRef;
   agent: OrchestrationV2Subagent;
   request?: "approval" | "user_input" | undefined;
   verbose: boolean;
   onOpen?: (() => void) | undefined;
 }) {
-  const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
+  const remote = agent.remoteChild;
+  const machine = useEnvironment(remote?.environmentId ?? parent.environmentId);
+  const opener = useLinkedThreadOpener(parent, remote, remote?.title ?? agent.title);
+  const threadRef = remote
+    ? machine?.connection.phase === "connected"
+      ? scopeThreadRef(remote.environmentId, remote.threadId)
+      : null
+    : agent.childThreadId
+      ? scopeThreadRef(parent.environmentId, agent.childThreadId)
+      : null;
+  const projection = useThreadProjection(threadRef)?.projection ?? null;
   const error = useThreadError(threadRef);
-  const runId = projection && deriveThreadActivityRun(projection)?.runId;
+  const runId = remote?.runId ?? (projection && deriveThreadActivityRun(projection)?.runId);
   const run = projection?.runs.find((candidate) => candidate.id === runId);
   const plan = findLatestTaskList(projection);
   const currentPlan = plan && (plan.reportedByRunId ?? plan.runId) === runId ? plan : null;
 
   const status = progressStatus(agent, request, run?.status);
+  const work =
+    !currentPlan && projection && runId && isOrchestrationV2WorkActive(agent.status)
+      ? workUpdates(projection.visibleTurnItems, runId)
+      : null;
   return (
     <ProgressCard
       label={agent.driver === "codex" ? "Codex" : agent.driver}
       title={agent.title}
+      machine={machine?.label ?? remote?.label ?? parent.environmentId}
       status={status}
       verbose={verbose}
-      steps={currentPlan?.steps ?? []}
+      steps={currentPlan?.steps ?? work?.steps ?? []}
+      update={work?.update}
+      disconnected={!!remote && !threadRef}
       error={!!error}
-      onOpen={onOpen}
+      onOpen={opener ? () => opener.open("primary") : onOpen}
     />
   );
 }
 
 export function ProgressCard({
   label,
+  machine,
   title,
   status,
   verbose,
   steps,
+  update,
+  disconnected,
   error,
   onOpen,
 }: {
   label: string;
+  machine?: string;
   title: string | null;
   status: Status;
   verbose: boolean;
-  steps: TaskListPlan["steps"];
+  steps: readonly WorkStep[];
+  update?: string | undefined;
+  disconnected?: boolean;
   error: boolean;
   onOpen: (() => void) | undefined;
 }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState<boolean | null>(null);
   const open = expanded ?? verbose;
+  const isWork = update !== undefined;
+  const hasDetails = steps.length > 0 || !!update;
   const done = steps.filter((step) => step.status === "completed").length;
   const heading = (
     <>
-      {steps.length > 0 && (
+      {hasDetails && (
         <ChevronRightIcon className={open ? "size-3 shrink-0 rotate-90" : "size-3 shrink-0"} />
       )}
       <strong className="min-w-0 flex-1 truncate font-medium">{label}</strong>
       <StatusLabel status={status} />
-      {steps.length > 0 && (
+      {!isWork && steps.length > 0 && (
         <span className="tabular-nums">
           {done}/{steps.length}
         </span>
@@ -157,7 +233,7 @@ export function ProgressCard({
   return (
     <section className="border-b border-border/60 pb-1 last:border-0">
       <div className="flex items-center gap-1">
-        {steps.length > 0 ? (
+        {hasDetails ? (
           <button
             type="button"
             aria-expanded={open}
@@ -180,16 +256,37 @@ export function ProgressCard({
           </button>
         )}
       </div>
-      {title && title !== label && (
-        <p className="line-clamp-2 px-2 pb-1 text-muted-foreground wrap-anywhere">{title}</p>
+      {machine && (
+        <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1 text-muted-foreground">
+          <ServerIcon aria-hidden className="size-3 shrink-0" />
+          <span className="truncate">{machine}</span>
+        </div>
       )}
+      {title && title !== label && (
+        <p className="mb-1 line-clamp-2 px-2 text-muted-foreground wrap-anywhere">{title}</p>
+      )}
+      {disconnected && <p className="px-2 text-muted-foreground">{gt`Machine disconnected`}</p>}
       {error && <p role="alert" className="px-2">{gt`Could not load task steps.`}</p>}
+      {open && isWork && hasDetails && (
+        <div className="mb-1 px-2">
+          <h4 className="text-muted-foreground">{gt`Work updates`}</h4>
+          {update && <p className="line-clamp-3 wrap-anywhere">{update}</p>}
+        </div>
+      )}
       {open && steps.length > 0 && (
         <ol className="space-y-1 px-2 pb-1">
           {steps.map((step, index) => (
             <li key={step.id} className="flex gap-2">
-              <span className="tabular-nums">{index + 1}.</span>
-              <span className="min-w-0 flex-1 wrap-anywhere">{step.text}</span>
+              {!isWork && <span className="tabular-nums">{index + 1}.</span>}
+              <span
+                className={
+                  isWork
+                    ? "line-clamp-2 min-w-0 flex-1 wrap-anywhere"
+                    : "min-w-0 flex-1 wrap-anywhere"
+                }
+              >
+                {step.text}
+              </span>
               <StatusLabel status={step.status} />
             </li>
           ))}
@@ -206,10 +303,11 @@ function StatusLabel({ status }: { status: Status }) {
       ? "text-destructive"
       : status === "completed"
         ? "text-success-foreground"
-        : status === "approval" || status === "user_input" || status === "waiting"
+        : status === "approval" ||
+            status === "user_input" ||
+            status === "waiting" ||
+            status === "running"
           ? "text-warning-foreground"
-          : status === "running"
-            ? "text-primary"
-            : "text-muted-foreground";
+          : "text-muted-foreground";
   return <span className={color + " shrink-0 font-medium"}>{m(labels[status])}</span>;
 }

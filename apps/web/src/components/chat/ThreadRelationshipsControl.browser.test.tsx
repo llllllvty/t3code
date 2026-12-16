@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -219,6 +220,47 @@ it("waits for the title lookup before showing a transfer whose thread has no she
   state.threadTitlesLookup = "failed";
   await using failed = await render(panel);
   await expect.element(failed.getByText(deletedSideChat, { exact: true })).toBeVisible();
+});
+
+it("keeps the latest finished SSH task and its machine visible outside Previous agents", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const remote = (title: string, minutes: number) => ({
+    id: NodeId.make(title),
+    threadId: projection.thread.id,
+    runId: null,
+    origin: "app_owned",
+    driver: "remote",
+    childThreadId: null,
+    remoteChild: {
+      environmentId: EnvironmentId.make("remote"),
+      threadId: ThreadId.make(title),
+      label: "Build machine",
+    },
+    title,
+    prompt: title,
+    status: "completed",
+    startedAt: null,
+    completedAt: projection.thread.updatedAt,
+    updatedAt: DateTime.add(projection.thread.updatedAt, { minutes }),
+  });
+  state.projection = {
+    ...projection,
+    subagents: [remote("Benchmark", 2), remote("Older task", 1)],
+  };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={EnvironmentId.make("local")}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats
+    />,
+  );
+  await expect.element(screen.getByText("Benchmark")).toBeVisible();
+  await expect.element(screen.getByText("Build machine")).toBeVisible();
+  expect(screen.container.textContent).not.toContain("Older task");
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await expect.element(screen.getByText("Older task")).toBeVisible();
 });
 
 it("opens an idle child beside the thread, and in its place with the modifier", async () => {

@@ -55,6 +55,7 @@ import {
   MoreHorizontalIcon,
   PanelRightIcon,
   PlusIcon,
+  ServerIcon,
   SquareIcon,
   UnplugIcon,
 } from "lucide-react";
@@ -87,6 +88,7 @@ import { orchestrationEnvironment, threadTitlesRead } from "../../state/orchestr
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironmentQuery } from "../../state/query";
 import { AgentElapsed } from "./AgentElapsed";
+import { LineageForkSync } from "./SharedForkUpdates";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
@@ -334,7 +336,9 @@ function RemoteSubagentRow(props: {
   const { remoteChild } = props.agent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const child = useQuietThreadShell(childRef);
-  const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
+  const machine = useEnvironment(remoteChild.environmentId);
+  const machineLabel = machine?.label ?? remoteChild.label;
+  const connected = machine?.connection.phase === "connected";
   const titles = useEnvironmentQuery(
     connected && child === null
       ? orchestrationEnvironment.threadTitles({
@@ -350,15 +354,20 @@ function RemoteSubagentRow(props: {
     startedAt: props.agent.startedAt ? DateTime.formatIso(props.agent.startedAt) : null,
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
-  const showElapsed = !failed && deriveSubagentElapsedMs(timing, 0) !== null;
+  const showElapsed = !isFinishedAgentStatus(status) && deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
-    title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
+    title:
+      child?.title ??
+      titles.data?.[childRef.threadId] ??
+      remoteChild.title ??
+      props.agent.title ??
+      gt`Subagent`,
     isSubagent: true,
   });
   const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
   const trigger = useSideThreadTrigger();
   return (
-    <li className="group relative flex h-8 items-center rounded-lg">
+    <li className="group relative flex h-11 items-center rounded-lg">
       <Tooltip>
         <TooltipTrigger
           delay={200}
@@ -367,6 +376,7 @@ function RemoteSubagentRow(props: {
               size="sm"
               variant="ghost"
               part="row"
+              className="h-11 sm:h-11"
               {...(opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : {})}
             />
           }
@@ -383,23 +393,24 @@ function RemoteSubagentRow(props: {
             <span className="block truncate text-left text-sm font-medium leading-4 text-foreground/85">
               {title}
             </span>
+            <span className="flex min-w-0 items-center gap-1 text-xs text-muted-foreground">
+              <ServerIcon aria-hidden className="size-3 shrink-0" />
+              <span className="truncate">{machineLabel}</span>
+            </span>
           </span>
           <span
-            className={`flex max-w-1/2 shrink-0 gap-1 text-2xs ${failed ? "text-destructive" : "text-muted-foreground"}`}
+            className={cn(
+              "shrink-0 text-2xs tabular-nums text-muted-foreground",
+              failed && "text-destructive",
+              status === "completed" && "text-success-foreground",
+              status === "running" && "text-warning-foreground",
+            )}
           >
-            <span className="truncate">
-              <T>
-                on <Var>{remoteChild.label}</Var>
-              </T>
-            </span>
-            <span className="shrink-0 tabular-nums">
-              ·{" "}
-              {showElapsed ? (
-                <AgentElapsed agent={timing} compact />
-              ) : (
-                threadRelationshipStatusLabel(status, m)
-              )}
-            </span>
+            {showElapsed ? (
+              <AgentElapsed agent={timing} compact />
+            ) : (
+              threadRelationshipStatusLabel(status, m)
+            )}
           </span>
         </TooltipTrigger>
         <TooltipPopup side="left">
@@ -407,8 +418,8 @@ function RemoteSubagentRow(props: {
             title={title}
             hint={
               opener?.mode === "linked"
-                ? gt`Read the thread on ${{ label: remoteChild.label }}`
-                : gt`Open on ${{ label: remoteChild.label }}`
+                ? gt`Read the thread on ${{ label: machineLabel }}`
+                : gt`Open on ${{ label: machineLabel }}`
             }
           />
         </TooltipPopup>
@@ -530,6 +541,7 @@ export function ThreadRelationshipsPanel(props: {
   const projection = useQuietThreadProjection(ref)?.projection ?? null;
   const providersByEnvironment = useEnvironmentProviders();
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
+  const machine = useEnvironment(props.environmentId);
   const relationshipShells = useThreadRelationshipShells(ref);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
@@ -735,16 +747,29 @@ export function ThreadRelationshipsPanel(props: {
     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
   );
   const reopened = useReopenedRemoteTasks(ref);
-  const { remoteActive = [], remotePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
-      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      // A reopened task runs again; its recorded times belong to the earlier run.
-      .map((remote) => ({
-        remote: reopened.has(remote.id)
-          ? { ...remote, status: "running" as const, startedAt: null }
-          : remote,
-      })),
-    ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
+  const eligible = partitionProjectionSubagents(projection).eligible;
+  const remoteAgents = eligible.filter(
+    (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
+  );
+  // Keep the last remote batch visible after its progress card disappears.
+  // Older records without a run id stand alone, not in one shared batch.
+  const latest = remoteAgents.reduce<RemoteSubagent | undefined>(
+    (last, agent) =>
+      !last || DateTime.isGreaterThan(agent.updatedAt, last.updatedAt) ? agent : last,
+    undefined,
+  );
+  const { remoteVisible = [], remotePrevious = [] } = groupBy(
+    remoteAgents.map((remote) => ({
+      remote: reopened.has(remote.id)
+        ? { ...remote, status: "running" as const, startedAt: null }
+        : remote,
+    })),
+    ({ remote }) =>
+      !isFinishedAgentStatus(remote.status) ||
+      remote.id === latest?.id ||
+      (remote.runId !== null && remote.runId === latest?.runId)
+        ? "remoteVisible"
+        : "remotePrevious",
   );
   const groups: ReadonlyArray<{
     id: string;
@@ -753,7 +778,7 @@ export function ThreadRelationshipsPanel(props: {
     expanded: boolean;
   }> = [
     { id: "related", label: null, rows: related, expanded: true },
-    { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
+    { id: "active", label: null, rows: [...active, ...remoteVisible], expanded: true },
     {
       id: "previous",
       label: gt`Previous agents`,
@@ -770,7 +795,7 @@ export function ThreadRelationshipsPanel(props: {
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
-  const hasProjectionSubagents = partitionProjectionSubagents(projection).eligible.length > 0;
+  const hasProjectionSubagents = eligible.length > 0;
 
   const lineageVisible =
     props.showLineage &&
@@ -778,7 +803,7 @@ export function ThreadRelationshipsPanel(props: {
       active.length > 0 ||
       previous.length > 0 ||
       runningCount > 0 ||
-      remoteActive.length > 0 ||
+      remoteVisible.length > 0 ||
       remotePrevious.length > 0 ||
       hasProjectionSubagents ||
       delegatedFrom !== undefined ||
@@ -998,6 +1023,13 @@ export function ThreadRelationshipsPanel(props: {
     ) : (
       <LineageTooltipContent title={threadTitle} hint={hint} />
     );
+    const sharedPeer =
+      currentThread?.lineage.sharedFork &&
+      childThread &&
+      !childThread.deletedAt &&
+      !childThread.archivedAt &&
+      childThread.projectId === currentThread.projectId &&
+      childThread.lineage.sharedFork?.groupId === currentThread.lineage.sharedFork.groupId;
     const relationshipContent = (
       <>
         <ThreadRelationshipIcon
@@ -1014,8 +1046,21 @@ export function ThreadRelationshipsPanel(props: {
           >
             {threadTitle}
           </span>
+          {isSubagent && machine?.label && (
+            <span className="block truncate text-left text-2xs text-muted-foreground">
+              <T>
+                on <Var>{machine.label}</Var>
+              </T>
+            </span>
+          )}
         </span>
-        {agent ? null : (
+        {sharedPeer && currentThread ? (
+          <LineageForkSync
+            environmentId={props.environmentId}
+            thread={currentThread}
+            peerId={threadId}
+          />
+        ) : agent ? null : (
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
         )}
         {agent &&
@@ -1173,7 +1218,7 @@ export function ThreadRelationshipsPanel(props: {
   const hasSubagents =
     active.length > 0 ||
     previous.length > 0 ||
-    remoteActive.length > 0 ||
+    remoteVisible.length > 0 ||
     remotePrevious.length > 0 ||
     hasProjectionSubagents;
   const panelLabel = subagentsOpen ? gt`Close right panel` : gt`Open subagents in panel`;
@@ -1195,7 +1240,7 @@ export function ThreadRelationshipsPanel(props: {
             canDetach ||
             related.length > 0 ||
             active.length > 0 ||
-            remoteActive.length > 0 ||
+            remoteVisible.length > 0 ||
             delegatedFrom !== undefined
           }
           data-thread-relationships-panel
