@@ -153,6 +153,7 @@ import {
 } from "../../provider/CodexMcpElicitation.ts";
 import {
   codexHomeLaunchArgs,
+  codexSqliteEnvironment,
   materializeCodexShadowHome,
   resolveCodexHomeLayout,
 } from "../../provider/Drivers/CodexHomeLayout.ts";
@@ -2373,7 +2374,10 @@ export const createCodexAdapter = Effect.fn("CodexAdapter.createCodexAdapter")(f
     launchArgs: codexHomeLaunchArgs(yield* Path.Path, homeLayout, config.launchArgs),
   } satisfies CodexSettings;
 
-  const mergedEnvironment = yield* mergeProviderInstanceEnvironment(environment, hostEnvironment);
+  const mergedEnvironment = codexSqliteEnvironment(
+    homeLayout,
+    yield* mergeProviderInstanceEnvironment(environment, hostEnvironment),
+  );
   return yield* makeCodexAdapter({
     instanceId,
     settings,

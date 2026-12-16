@@ -15,6 +15,14 @@ export interface CodexHomeLayout {
   readonly continuationKey: string;
 }
 
+// SQLite builds WAL and shared-memory paths from the database path it opens.
+// Give all auth overlays the same directory, not separate aliases to one database.
+export function codexSqliteEnvironment(layout: CodexHomeLayout, env: NodeJS.ProcessEnv) {
+  return layout.mode === "authOverlay" && !env.CODEX_SQLITE_HOME?.trim()
+    ? { ...env, CODEX_SQLITE_HOME: layout.sharedHomePath }
+    : env;
+}
+
 const KNOWN_SHARED_DIRECTORIES = [
   "sessions",
   "archived_sessions",
@@ -431,6 +439,8 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
   );
   const entries = new Set<string>(KNOWN_SHARED_DIRECTORIES);
   for (const entryName of sharedEntryNames) {
+    // SQLite owns these transient files. Never replace existing files or links in the overlay.
+    if (/\.sqlite-(?:shm|wal|journal)$/i.test(entryName)) continue;
     if (!isPrivateEntryName(entryName) && !SHADOW_LOCAL_ENTRY_NAMES.has(entryName)) {
       entries.add(entryName);
     }

@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 
 import { CodexSettings } from "@t3tools/contracts";
 import {
+  codexSqliteEnvironment,
   CodexShadowHomeEntryConflictError,
   CodexShadowHomePathConflictError,
   materializeCodexShadowHome,
@@ -123,6 +124,39 @@ it.layer(NodeServices.layer)("CodexHomeLayout", (it) => {
           expect(authLinkResult._tag).toBe("Failure");
           expect(authContents).toContain("shadow");
           expect(authLockLinkResult._tag).toBe("Failure");
+        }),
+    );
+
+    it.effect.skipIf(!symlinksSupported)(
+      "leaves SQLite sidecars intact when preparing an account repeatedly",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const homePath = yield* makeTempDir("t3-shared-");
+          const shadowHomePath = yield* makeTempDir("t3-overlay-");
+          const layout = yield* resolveCodexHomeLayout(
+            decodeCodexSettings({ homePath, shadowHomePath }),
+          );
+          expect(
+            codexSqliteEnvironment(layout, { CODEX_SQLITE_HOME: "custom" }).CODEX_SQLITE_HOME,
+          ).toBe("custom");
+          yield* writeTextFile(path.join(homePath, "goals_1.sqlite"), "db");
+          for (const suffix of ["-wal", "-shm", "-journal"]) {
+            const name = "goals_1.sqlite" + suffix;
+            yield* writeTextFile(path.join(homePath, name), "shared");
+            yield* writeTextFile(path.join(shadowHomePath, name), "local");
+          }
+          yield* writeTextFile(path.join(homePath, "state_5.sqlite-wal"), "shared");
+          yield* materializeCodexShadowHome(layout);
+          yield* materializeCodexShadowHome(layout);
+          expect(yield* fs.exists(path.join(shadowHomePath, "state_5.sqlite-wal"))).toBe(false);
+          expect(yield* fs.readFileString(path.join(shadowHomePath, "goals_1.sqlite"))).toBe("db");
+          for (const suffix of ["-wal", "-shm", "-journal"]) {
+            const name = "goals_1.sqlite" + suffix;
+            expect(yield* fs.readFileString(path.join(homePath, name))).toBe("shared");
+            expect(yield* fs.readFileString(path.join(shadowHomePath, name))).toBe("local");
+          }
         }),
     );
 
