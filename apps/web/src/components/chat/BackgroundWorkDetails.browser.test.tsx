@@ -40,6 +40,41 @@ import { render } from "../../../test/render";
 import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
+it("opens the waiting child from the bottom line independently of Details and Stop", async () => {
+  const onOpenThread = vi.fn();
+  const onStop = vi.fn(async () => undefined);
+  const childThreadId = ThreadId.make("child");
+  const work = backgroundWorkNowItems({
+    environmentId: EnvironmentId.make("local"),
+    threadId: ThreadId.make("parent"),
+    tasks: [
+      {
+        taskId: "agent",
+        kind: "subagent",
+        childThreadId,
+        description: "Implement fixes",
+        awaited: true,
+      },
+    ],
+    turnItems: [],
+    stopDisabled: false,
+    stopping: false,
+    onOpenThread,
+    onStop,
+  });
+  await using screen = await render(
+    <ThreadNow attention={null} goal={null} work={work.background} />,
+  );
+  const link = screen.getByRole("button", { name: "Open Implement fixes" });
+  await expect.element(link).toHaveTextContent("Waiting · Implement fixes");
+  await link.click();
+  expect(onOpenThread).toHaveBeenCalledWith(childThreadId, undefined, "primary");
+  expect(onStop).not.toHaveBeenCalled();
+  await screen.getByRole("button", { name: "Stop", exact: true }).click();
+  expect(onStop).toHaveBeenCalledOnce();
+  expect(onOpenThread).toHaveBeenCalledOnce();
+});
+
 it("offers to open a subagent running in a linked environment", async () => {
   const remoteItemId = TurnItemId.make("subagent-item-1");
   await using screen = await render(
@@ -97,6 +132,7 @@ it("offers to open a subagent running in a linked environment", async () => {
       }
     />,
   );
+  await expect.element(screen.getByRole("button", { name: "Open Implement Anzen" })).toBeVisible();
   await screen.getByRole("button", { name: "Details", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect.element(dialog.getByRole("heading", { name: "Subagents" })).toBeVisible();

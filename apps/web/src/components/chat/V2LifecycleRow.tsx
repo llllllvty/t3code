@@ -480,6 +480,51 @@ export function SubagentTurnItemLink({
 
 const SUBAGENT_DETAIL_PREVIEW_MAX_LENGTH = 2_048;
 
+type SubagentTarget = Pick<
+  Parameters<typeof SubagentTimelineLink>[0],
+  "parentRef" | "title" | "threadId" | "remote" | "onOpenThread"
+> & {
+  readonly subagentId: NodeId | undefined;
+};
+
+function useSubagentTarget(props: SubagentTarget) {
+  const agent = useAtomValue(
+    environmentThreadDetails.threadAtom(props.parentRef),
+    (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
+  );
+  const remote = props.remote ?? agent?.remoteChild;
+  const threadId = props.threadId ?? agent?.childThreadId ?? null;
+  // A task in a linked environment opens there, or read-only through this one.
+  const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
+  const trigger = useSideThreadTrigger();
+  const canOpen = use(SideThreadsOpenContext);
+  const open = !canOpen
+    ? null
+    : threadId !== null
+      ? (intent: SideThreadOpenIntent) => props.onOpenThread(threadId, undefined, intent)
+      : (remoteOpener?.open ?? null);
+  // A task on a connected linked environment opens there, on the main screen only.
+  const panel = threadId !== null || remoteOpener?.mode === "linked";
+  return { agent, remote, threadId, trigger, open, panel };
+}
+
+export function BackgroundAgentLink(props: SubagentTarget & { readonly children: string }) {
+  const { open, trigger, panel } = useSubagentTarget(props);
+  const gt = useGT();
+  if (!open) return <>{props.children}</>;
+  return (
+    <InlineButton
+      tone="muted"
+      className="max-w-full align-bottom"
+      aria-label={gt`Open ${{ title: props.title }}`}
+      title={props.title}
+      {...trigger(open, { panel })}
+    >
+      <span className="truncate">{props.children}</span>
+    </InlineButton>
+  );
+}
+
 function SubagentTimelineLink(props: {
   readonly background?:
     | {
@@ -513,25 +558,9 @@ function SubagentTimelineLink(props: {
     readonly timestamp: string;
   };
 }) {
-  const agent = useAtomValue(
-    environmentThreadDetails.threadAtom(props.parentRef),
-    (thread) => thread?.projection.subagents.find((agent) => agent.id === props.subagentId) ?? null,
-  );
-  const remote = props.remote ?? agent?.remoteChild;
   const gt = useGT();
   const m = useMessages();
-  const threadId = props.threadId ?? agent?.childThreadId ?? null;
-  // A task in a linked environment opens there, or read-only through this one.
-  const remoteOpener = useLinkedThreadOpener(props.parentRef, remote, props.title);
-  const trigger = useSideThreadTrigger();
-  const canOpen = use(SideThreadsOpenContext);
-  const open = !canOpen
-    ? null
-    : threadId !== null
-      ? (intent: SideThreadOpenIntent) => props.onOpenThread(threadId, undefined, intent)
-      : (remoteOpener?.open ?? null);
-  // A task on a connected linked environment opens there, on the main screen only.
-  const panel = threadId !== null || remoteOpener?.mode === "linked";
+  const { agent, remote, threadId, trigger, open, panel } = useSubagentTarget(props);
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
   const requests = use(TimelineRowCtx)?.subagentRequests;

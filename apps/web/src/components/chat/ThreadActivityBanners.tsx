@@ -36,7 +36,9 @@ import { Fragment } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 import { tickLiveDuration } from "~/lib/tickTextContent";
 import { isMacPlatform } from "~/lib/utils";
-import { BackgroundWorkDetails } from "./BackgroundWorkDetails";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { BackgroundAgentLink } from "./V2LifecycleRow";
+import { BackgroundWorkDetails, findBackgroundWorkItem } from "./BackgroundWorkDetails";
 import { UserExclamationIcon } from "../UserExclamationIcon";
 import { Button, InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -273,19 +275,32 @@ function backgroundWorkNowItem(
   const presentation = presentPendingBackgroundWork(input.tasks, resolve);
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
-    const itemKey =
-      input.tasks.find((pending) => pending.taskId === task.taskId)?.nativeItemId ?? task.taskId;
-    // Same key derivePendingBackgroundWork gives turn-item tasks; subagent items carry progress.
-    const item = input.turnItems.findLast(
-      (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
-    );
+    const pending = input.tasks.find((entry) => entry.taskId === task.taskId);
+    const itemKey = pending?.nativeItemId ?? task.taskId;
+    const item =
+      pending?.kind === "subagent"
+        ? findBackgroundWorkItem(pending, input.turnItems)
+        : input.turnItems.findLast(
+            (candidate) => (candidate.nativeItemRef?.nativeId || candidate.id) === itemKey,
+          );
     const subagent = item?.type === "subagent" ? item : undefined;
     return {
       task,
       taskId: task.taskId,
       kind: task.kind,
       label:
-        item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
+        task.kind === "subagent" ? (
+          <BackgroundAgentLink
+            parentRef={scopeThreadRef(input.environmentId, input.threadId)}
+            subagentId={subagent?.subagentId}
+            threadId={task.childThreadId ?? subagent?.childThreadId ?? null}
+            remote={subagent?.remoteChild}
+            title={task.label}
+            onOpenThread={onOpenThread}
+          >
+            {presentation.items.length === 1 && !forUser ? presentation.title : task.label}
+          </BackgroundAgentLink>
+        ) : item?.type === "command_execution" && commandDisplayText(item.input) === task.label ? (
           <span className="font-mono in-data-[slot=popover-popup]:whitespace-pre-wrap">
             {task.label}
           </span>
@@ -316,6 +331,8 @@ function backgroundWorkNowItem(
     ),
     title: forUser ? (
       <T>Waiting on you</T>
+    ) : only?.kind === "subagent" ? (
+      only.label
     ) : only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
       <>
         {only.task.kind === "command" ? (
