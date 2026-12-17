@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
-import { msg, useMessages, plural, part } from "gt-react";
-import { Undo2Icon } from "lucide-react";
+import { T, useGT, msg, useMessages, plural, part } from "gt-react";
+import { createPortal } from "react-dom";
+import { ArchiveIcon, Undo2Icon, XIcon } from "lucide-react";
 import { useState } from "react";
 
 import {
   threadUndoLabel,
+  threadUndoNoticeSummary,
   undoLatestThreadAction,
   useThreadUndoNotice,
 } from "../../hooks/showThreadUndoNotice";
@@ -38,14 +40,6 @@ const SHORT_SUMMARY = {
         other: part`Unpinned ${{ count }},`,
       },
     )}`,
-  Archived: ({ count }: { count: number }) =>
-    msg`${plural(
-      { count },
-      {
-        "=1": "Archived,",
-        other: part`Archived ${{ count }},`,
-      },
-    )}`,
   Discarded: ({ count }: { count: number }) =>
     msg`${plural(
       { count },
@@ -56,18 +50,49 @@ const SHORT_SUMMARY = {
     )}`,
 };
 
-/** Fills the free space in the sidebar footer's utility row, so it never moves or covers the list. */
+/** Archive floats over the workspace. Other undo actions stay in the sidebar footer. */
 export function SidebarThreadUndoNotice() {
   const notice = useThreadUndoNotice((state) => state.notice);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const m = useMessages();
   // Short enough to fit beside the utility icons; screen readers hear the full summary.
-  const summary = notice ? m(SHORT_SUMMARY[notice.action]({ count: notice.count })) : null;
+  const gt = useGT();
+  const [dismissed, setDismissed] = useState<typeof notice>(null);
+  if (dismissed && dismissed !== notice) setDismissed(null);
+  const summary =
+    notice && notice.action !== "Archived"
+      ? m(SHORT_SUMMARY[notice.action]({ count: notice.count }))
+      : null;
 
   // Keeps the last text on screen while it fades out, then unmounts on transitionend.
   const [shownSummary, setShownSummary] = useState(summary);
   if (summary && summary !== shownSummary) setShownSummary(summary);
   const text = summary ?? shownSummary;
+  if (notice?.action === "Archived") {
+    if (dismissed === notice) return null;
+    return createPortal(
+      <div className="fixed bottom-4 right-4 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-3 rounded-xl border bg-popover px-4 py-3 text-sm text-popover-foreground shadow-lg">
+        <ArchiveIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+        <span className="font-medium">{threadUndoNoticeSummary(notice, m)}</span>
+        <button
+          type="button"
+          onClick={undoLatestThreadAction}
+          className="cursor-pointer rounded-md bg-muted px-2.5 py-1 font-medium hover:bg-accent"
+        >
+          <T>Undo</T>
+        </button>
+        <button
+          type="button"
+          aria-label={gt`Dismiss`}
+          onClick={() => setDismissed(notice)}
+          className="cursor-pointer rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <XIcon className="size-3.5" />
+        </button>
+      </div>,
+      document.body,
+    );
+  }
   if (!text) return null;
 
   return (

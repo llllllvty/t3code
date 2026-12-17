@@ -28,6 +28,7 @@ import {
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
   formatWorkingDurationLabel,
+  threadRuntimeCanArchive,
   resolveThreadProviderStack,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
@@ -46,6 +47,7 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
   AlarmClockIcon,
   AlarmClockOffIcon,
+  ArchiveIcon,
   ArrowRightLeftIcon,
   BotIcon,
   CheckIcon,
@@ -120,6 +122,7 @@ import {
   type SidebarDropVerb,
   type SidebarSection,
   resolveThreadLastVisitedAt,
+  isForkMemberRunning,
   resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
@@ -743,7 +746,8 @@ export function resolveThreadStatusPresentation(
       ? {
           label: gt({ context: "thread status" })`Waiting`,
           icon: "waiting" as const,
-          className: "text-muted-foreground",
+          className:
+            "rounded bg-orange-500/15 px-1 font-semibold text-orange-800 dark:text-orange-300",
         }
       : input.status === "approval"
         ? {
@@ -865,6 +869,7 @@ export function ThreadTopStatusLabel(props: {
 
 type SidebarThreadRowProps = {
   runningForkCount?: number;
+  selectedForkIdle?: boolean;
   thread: SidebarThreadSummary;
   // "folder" is a one-line row inside a boring sidebar project folder;
   // "folder-multiline" adds the card's top and bottom line items under it.
@@ -926,6 +931,7 @@ type SidebarThreadRowProps = {
     position: { x: number; y: number },
     source: ContextMenuSource,
   ) => void;
+  onArchive?: (threadRef: ScopedThreadRef, title: string) => void;
   onSettle: (threadRef: ScopedThreadRef) => void;
   onActionSweepStart: (
     threadRef: ScopedThreadRef,
@@ -1233,7 +1239,41 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   // Closing here, not just masking, keeps the menu from reopening when the button returns.
   if (snoozeMenuOpenRaw && !showSnoozeButton) setSnoozeMenuOpen(false);
   const snoozeMenuOpen = snoozeMenuOpenRaw && showSnoozeButton;
-  const hasStatusSlotControls = props.settlementSupported || showSnoozeButton || hasUnsentDraft;
+  const archiveButton =
+    props.onArchive &&
+    canOperateThread &&
+    !pendingSync &&
+    !isRenaming &&
+    !props.sortable?.isDragging &&
+    !thread.remoteWorking &&
+    threadRuntimeCanArchive(thread.runtime) ? (
+      <SharedTooltipTrigger
+        side="right"
+        label={gt`Archive thread`}
+        render={
+          <button
+            type="button"
+            aria-label={gt`Archive thread`}
+            className={cn(
+              "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground",
+              variant === "card"
+                ? "w-6"
+                : "pointer-events-none absolute h-6 w-6 opacity-0 group-any-hover/sidebar-row:pointer-events-auto group-any-hover/sidebar-row:static group-any-hover/sidebar-row:opacity-100 focus-visible:pointer-events-auto focus-visible:static focus-visible:opacity-100",
+            )}
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              props.onArchive?.(threadRef, thread.title);
+            }}
+          />
+        }
+      >
+        <ArchiveIcon className="size-3.5" />
+      </SharedTooltipTrigger>
+    ) : null;
+  const hasStatusSlotControls =
+    props.settlementSupported || showSnoozeButton || hasUnsentDraft || !!archiveButton;
   const jumpHintLabel = snoozeMenuOpen ? null : props.jumpLabel;
   const handlePrClick = (event: ReactMouseEvent<HTMLElement>, targetUrl?: string) => {
     const url = targetUrl ?? pr?.url ?? currentLinkedPr?.url;
@@ -1302,13 +1342,31 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ) : null;
 
   const count = props.runningForkCount ?? 0;
-  const forkActivity = count
-    ? gt`${plural({ count }, { one: part`${n} fork running`, other: part`${n} forks running` })}`
-    : null;
-  const ownStatus = pendingSync ? gt`Pending` : (topStatus?.label ?? null);
+  const originalRunning = count > 0 && isForkMemberRunning(thread);
+  const activityLabel = originalRunning
+    ? gt`${{ total: count + 1 }} running`
+    : count
+      ? gt`${plural({ count }, { one: part`${n} fork running`, other: part`${n} forks running` })}`
+      : null;
+  const activityDetail = originalRunning
+    ? gt`Original + ${plural({ count }, { one: part`${n} fork`, other: part`${n} forks` })}`
+    : undefined;
+  const idleLabel =
+    props.selectedForkIdle &&
+    status === "ready" &&
+    !topStatus &&
+    !pendingSync &&
+    !activityLabel &&
+    !thread.runningSubagentCount &&
+    thread.latestRun?.status !== "failed"
+      ? gt`Idle`
+      : null;
+  const ownStatus = pendingSync ? gt`Pending` : (topStatus?.label ?? idleLabel);
   const accessibility = resolveSidebarRowAccessibility({
     title: thread.title,
-    statusLabel: forkActivity ? [ownStatus, forkActivity].filter(Boolean).join(", ") : ownStatus,
+    statusLabel: activityLabel
+      ? [ownStatus, activityLabel, activityDetail].filter(Boolean).join(", ")
+      : ownStatus,
     projectDisplayName: props.projectDisplayName,
     isActive: props.isActive,
   });
@@ -1342,14 +1400,23 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     />
   ) : (
     <>
-      {forkActivity && (
-        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-warning/20 px-1.5 align-middle text-xs font-semibold whitespace-nowrap text-warning-foreground">
+      {activityLabel && (
+        <SharedTooltipTrigger
+          label={activityDetail ?? activityLabel}
+          render={
+            <span
+              role="img"
+              aria-label={activityDetail ?? activityLabel}
+              className="inline-flex shrink-0 items-center gap-1 rounded bg-warning/20 px-1.5 align-middle text-xs font-semibold whitespace-nowrap text-warning-foreground"
+            />
+          }
+        >
           <span
             aria-hidden
             className="size-1.5 rounded-full bg-warning motion-safe:animate-pulse"
           />
-          {forkActivity}
-        </span>
+          {activityLabel}
+        </SharedTooltipTrigger>
       )}
       <span
         ref={isRegeneratingTitle ? observeVisibleAnimation : undefined}
@@ -1583,7 +1650,17 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       providerEntryByInstanceId={props.providerEntryByInstanceId}
     />
   );
-  const activityTime = <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />;
+  const activityTime = (
+    <span className="inline-flex items-center gap-1.5">
+      {idleLabel && (
+        <span className="inline-flex items-center gap-1 text-muted-foreground">
+          <span aria-hidden className="size-1.5 rounded-full bg-muted-foreground/60" />
+          {idleLabel}
+        </span>
+      )}
+      <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
+    </span>
+  );
   const runningSubagents = thread.runningSubagentCount ?? 0;
   const subagentsLabel = gt`${plural(
     { count: runningSubagents },
@@ -1957,6 +2034,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                 <T>Regenerating title</T>
               </span>
             ) : null}
+            {props.sweepAction === null && !jumpHintLabel && archiveButton}
             {sortable?.isDragging ? (
               dragDestination
             ) : (
@@ -2200,11 +2278,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     "flex items-center self-center justify-self-end tabular-nums text-secondary-label",
                   )}
                 >
-                  {statusInSlot && statusNode !== null ? (
-                    statusNode
-                  ) : timeInStatusSlot ? (
-                    <RelativeTimeLabel timestamp={resolveThreadActivityTimestamp(thread)} />
-                  ) : null}
+                  {statusInSlot && statusNode !== null
+                    ? statusNode
+                    : timeInStatusSlot
+                      ? activityTime
+                      : null}
                 </span>
                 {hasStatusSlotControls ? (
                   <span
@@ -2215,6 +2293,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                       snoozeMenuOpen && "pointer-events-auto static opacity-100",
                     )}
                   >
+                    {archiveButton}
                     {hasUnsentDraft ? (
                       <SharedTooltipTrigger
                         render={

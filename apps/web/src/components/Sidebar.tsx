@@ -222,6 +222,7 @@ import {
   sidebarListItemId,
   sidebarThreadKeyAtY,
   useSnoozeWakeClock,
+  isForkMemberRunning,
   threadShortcutContext,
   useThreadJumpHintsVisible,
   type SidebarListItem,
@@ -1191,6 +1192,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // Search and pinned/attention rows keep direct access to individual forks.
   const forkRoots = new Map<string, string>();
   const runningForks = new Map<string, number>();
+  let selectedForkIdle = false;
   if (!isSearchingThreads) {
     const roots = new Map(
       listedThreads
@@ -1210,10 +1212,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         continue;
       const rootKey = scopedThreadKey(scopeThreadRef(t.environmentId, t.lineage.rootThreadId));
       if (roots.get(rootKey)?.projectId !== t.projectId) continue;
-      if (t.remoteWorking || (t.runtime?.status ?? t.latestRun?.status) === "running") {
+      if (isForkMemberRunning(t)) {
         runningForks.set(rootKey, (runningForks.get(rootKey) ?? 0) + 1);
       }
-      if (!t.pinnedAt) forkRoots.set(threadShellKey(t), rootKey);
+      const forkKey = threadShellKey(t);
+      if (forkKey === routeThreadKey) {
+        selectedForkIdle = (t.runtime?.status ?? t.latestRun?.status ?? "idle") === "idle";
+      }
+      if (!t.pinnedAt) forkRoots.set(forkKey, rootKey);
     }
   }
   const routeAncestorKey =
@@ -3192,6 +3198,38 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     },
   );
 
+  const handleArchiveThread = useStableCallback(
+    async (threadRef: ScopedThreadRef, title: string) => {
+      if (confirmThreadArchive) {
+        const api = readLocalApi();
+        if (!api) return;
+        const confirmed = await settlePromise(() =>
+          api.dialogs.confirm(gt`Archive thread "${{ title }}"?`),
+        );
+        if (confirmed._tag === "Failure" || !confirmed.value) return;
+      }
+      let didArchive = false;
+      const result = await archiveThread(threadRef, {
+        onArchived: () => {
+          didArchive = true;
+        },
+      });
+      if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+        const error = squashAtomCommandFailure(result);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: didArchive
+              ? gt`Thread archived, but navigation failed`
+              : gt`Failed to archive thread`,
+            description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+          }),
+        );
+        return;
+      }
+    },
+  );
+
   const handleThreadContextMenu = useStableCallback(
     (
       threadRef: ScopedThreadRef,
@@ -3406,34 +3444,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           case "copy-thread-id":
             copyThreadIdToClipboard(thread.id, { threadId: thread.id });
             return;
-          case "archive": {
-            if (confirmThreadArchive) {
-              const confirmed = await settlePromise(() =>
-                api.dialogs.confirm(gt`Archive thread "${{ title: thread.title }}"?`),
-              );
-              if (confirmed._tag === "Failure" || !confirmed.value) return;
-            }
-            let didArchive = false;
-            const result = await archiveThread(threadRef, {
-              onArchived: () => {
-                didArchive = true;
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: didArchive
-                    ? gt`Thread archived, but navigation failed`
-                    : gt`Failed to archive thread`,
-                  description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
-                }),
-              );
-              return;
-            }
-            return;
-          }
+          case "archive":
+            return handleArchiveThread(threadRef, thread.title);
           case "delete": {
             if (confirmThreadDelete) {
               const confirmed = await settlePromise(() =>
@@ -3847,6 +3859,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       return (
                         <MemoSortableThreadRow
                           key={threadKey}
+                          selectedForkIdle={selectedForkIdle && routeRowThreadKey === threadKey}
                           runningForkCount={runningForks.get(threadKey) ?? 0}
                           sortableId={threadKey}
                           contextDrag={isContextDrag}
@@ -3947,6 +3960,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isRenaming={renamingThreadKey === threadKey}
                           renamingTitle={renamingThreadKey === threadKey ? renamingTitle : ""}
                           onContextMenu={handleThreadContextMenu}
+                          onArchive={handleArchiveThread}
                           onSettle={attemptSettleStable}
                           onActionSweepStart={startActionSweep}
                           onUnsettle={attemptUnsettle}

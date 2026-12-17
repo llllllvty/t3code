@@ -74,6 +74,44 @@ it.each([true, false])(
   },
 );
 
+it("spaces the machine, wrapped title, update and commands evenly in a narrow card", async () => {
+  await using screen = await render(
+    <div style={{ width: 248 }} className="text-xs">
+      <ProgressCard
+        label="Codex"
+        machine="工作机"
+        title="Fix repair and revert, rebuild and test locally"
+        status="running"
+        verbose
+        error={false}
+        onOpen={undefined}
+        update={"在相同的 Ubuntu 构建环境下，回归测试通过。".repeat(4)}
+        steps={[
+          { id: "a", text: "Shell command", status: "running" },
+          { id: "b", text: "git", status: "completed" },
+        ]}
+      />
+    </div>,
+  );
+  const panel = screen.container.querySelector("section")!;
+  const title = panel.querySelector("p")!;
+  const update = panel.querySelector("h4 + p")!;
+  expect(update.scrollHeight).toBeGreaterThan(update.clientHeight);
+  const rows = [
+    title.previousElementSibling!,
+    title,
+    panel.querySelector("h4")!,
+    update,
+    ...panel.querySelectorAll("li"),
+  ];
+  expect(rows).toHaveLength(6);
+  const boxes = rows.map((row) => row.getBoundingClientRect());
+  for (const [index, box] of boxes.slice(1).entries()) {
+    expect(box.top - boxes[index]!.bottom).toBeCloseTo(4);
+    expect(box.left).toBeCloseTo(boxes[0]!.left);
+  }
+});
+
 it("distinguishes child requests, live run changes and terminal outcomes", () => {
   const agent = { status: "running" as const };
   expect(progressStatus(agent, "user_input", "running")).toBe("user_input");

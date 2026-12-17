@@ -51,6 +51,8 @@ import {
 import { projectFaviconUrlAtom } from "../state/assets";
 import { useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
+import { SidebarThreadUndoNotice } from "./sidebar/SidebarThreadUndoNotice";
+import { useEnvironmentScope } from "../state/session";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
@@ -482,6 +484,8 @@ describe("sidebar render isolation", () => {
     const keys = threads.map((thread) =>
       scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
     );
+    vi.mocked(useEnvironmentScope).mockReturnValue(true);
+    stack.defer(() => vi.mocked(useEnvironmentScope).mockReset());
     const settledThread = threads[1]!;
     const selection = useThreadSelectionStore.getState();
     selection.clearSelection();
@@ -522,6 +526,8 @@ describe("sidebar render isolation", () => {
       component: () => (
         <SidebarProvider>
           <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+          {/* The test replaces SidebarChromeFooter, which normally hosts this notice. */}
+          <SidebarThreadUndoNotice />
         </SidebarProvider>
       ),
     });
@@ -570,6 +576,29 @@ describe("sidebar render isolation", () => {
       environmentId: settledThread.environmentId,
       input: { threadId: settledThread.id },
     });
+    await expect.element(row(2)).toHaveAttribute("aria-current", "page");
+
+    await using _viewport = await useDesktopViewport();
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+    // Archiving a different row must not navigate or trigger the row's settle gesture.
+    stack.defer(() => ThreadUndo.invalidate("archive", keys[3]!));
+    expect(row(3).element().textContent).not.toContain("Idle");
+    await userEvent.hover(row(3));
+    await userEvent.click(row(3).getByRole("button", { name: "Archive thread" }));
+    const undo = page.getByRole("button", { name: "Undo", exact: true });
+    await expect.element(undo).toBeVisible();
+    const rect = undo.element().getBoundingClientRect();
+    expect(rect.left).toBeGreaterThan(window.innerWidth / 2);
+    expect(rect.top).toBeGreaterThan(window.innerHeight / 2);
+    await userEvent.click(undo);
+    await expect.element(undo).not.toBeInTheDocument();
+    expect(settle.mock.calls.slice(-2).map(([command]) => command.input.threadId)).toEqual([
+      threads[3]!.id,
+      threads[3]!.id,
+    ]);
     await expect.element(row(2)).toHaveAttribute("aria-current", "page");
   });
 });
@@ -1307,7 +1336,21 @@ describe("sidebar thread card layout", () => {
     });
 
     vi.mocked(useProjects).mockReturnValue([proj]);
+    const original = threadShell(proj.id, 100);
+    const idleFork = {
+      ...threadShell(proj.id, 101),
+      runtime: null,
+      latestRun: null,
+      lineage: {
+        ...original.lineage,
+        parentThreadId: original.id,
+        rootThreadId: original.id,
+        relationshipToParent: "fork" as const,
+      },
+    };
     vi.mocked(useQuietThreadShells).mockReturnValue([
+      original,
+      idleFork,
       workingWithSubagents,
       workingWithoutSubagents,
       {
@@ -1322,7 +1365,10 @@ describe("sidebar thread card layout", () => {
         },
       },
     ]);
-    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(proj.environmentId, idleFork.id),
+    });
     vi.mocked(useHandleNewThread).mockReturnValue({
       activeDraftThread: null,
       activeThread: null,
@@ -1355,8 +1401,19 @@ describe("sidebar thread card layout", () => {
     const withoutBadgeRow = screen.container.querySelector<HTMLElement>(
       '[data-thread-item$="thread-working-solo"]',
     )!;
-    expect(withBadgeRow.textContent).toContain("1 fork running");
+    await expect.element(screen.getByText("Idle", { exact: true })).toBeVisible();
+    expect(
+      screen.container.querySelector('[data-thread-item$="thread-100"]')?.textContent,
+    ).toContain("Idle");
+    const activity = withBadgeRow.querySelector('[aria-label="Original + 1 fork"]')!;
+    expect(activity.textContent).toBe("2 running");
+    expect(withBadgeRow.textContent).not.toContain("Idle");
+    expect(withoutBadgeRow.textContent).not.toContain("Idle");
+    await userEvent.hover(page.elementLocator(withBadgeRow));
+    await expect.element(page.elementLocator(activity)).toBeVisible();
+    expect(withBadgeRow.querySelector('[aria-label="Archive thread"]')).toBeNull();
     expect(withoutBadgeRow.textContent).not.toContain("fork running");
+    expect(withoutBadgeRow.textContent).not.toContain("2 running");
 
     const badge = withBadgeRow.querySelector('[role="img"][aria-label="4 subagents running"]');
     expect(badge).not.toBeNull();

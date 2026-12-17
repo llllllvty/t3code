@@ -256,42 +256,44 @@ export function ProgressCard({
           </button>
         )}
       </div>
-      {machine && (
-        <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1 text-muted-foreground">
-          <ServerIcon aria-hidden className="size-3 shrink-0" />
-          <span className="truncate">{machine}</span>
-        </div>
-      )}
-      {title && title !== label && (
-        <p className="mb-1 line-clamp-2 px-2 text-muted-foreground wrap-anywhere">{title}</p>
-      )}
-      {disconnected && <p className="px-2 text-muted-foreground">{gt`Machine disconnected`}</p>}
-      {error && <p role="alert" className="px-2">{gt`Could not load task steps.`}</p>}
-      {open && isWork && hasDetails && (
-        <div className="mb-1 px-2">
-          <h4 className="text-muted-foreground">{gt`Work updates`}</h4>
-          {update && <p className="line-clamp-3 wrap-anywhere">{update}</p>}
-        </div>
-      )}
-      {open && steps.length > 0 && (
-        <ol className="space-y-1 px-2 pb-1">
-          {steps.map((step, index) => (
-            <li key={step.id} className="flex gap-2">
-              {!isWork && <span className="tabular-nums">{index + 1}.</span>}
-              <span
-                className={
-                  isWork
-                    ? "line-clamp-2 min-w-0 flex-1 wrap-anywhere"
-                    : "min-w-0 flex-1 wrap-anywhere"
-                }
-              >
-                {step.text}
-              </span>
-              <StatusLabel status={step.status} />
-            </li>
-          ))}
-        </ol>
-      )}
+      <div className="flex min-w-0 flex-col gap-1 px-2 leading-4">
+        {machine && (
+          <div className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+            <ServerIcon aria-hidden className="size-3 shrink-0" />
+            <span className="truncate">{machine}</span>
+          </div>
+        )}
+        {title && title !== label && (
+          <p className="line-clamp-2 text-muted-foreground wrap-anywhere">{title}</p>
+        )}
+        {disconnected && <p className="text-muted-foreground">{gt`Machine disconnected`}</p>}
+        {error && <p role="alert">{gt`Could not load task steps.`}</p>}
+        {open && isWork && hasDetails && (
+          <>
+            <h4 className="text-muted-foreground">{gt`Work updates`}</h4>
+            {update && <p className="line-clamp-3 wrap-anywhere">{update}</p>}
+          </>
+        )}
+        {open && steps.length > 0 && (
+          <ol className="flex flex-col gap-1 pb-1">
+            {steps.map((step, index) => (
+              <li key={step.id} className="flex gap-2">
+                {!isWork && <span className="tabular-nums">{index + 1}.</span>}
+                <span
+                  className={
+                    isWork
+                      ? "line-clamp-2 min-w-0 flex-1 wrap-anywhere"
+                      : "min-w-0 flex-1 wrap-anywhere"
+                  }
+                >
+                  {step.text}
+                </span>
+                <StatusLabel status={step.status} />
+              </li>
+            ))}
+          </ol>
+        )}
+      </div>
     </section>
   );
 }

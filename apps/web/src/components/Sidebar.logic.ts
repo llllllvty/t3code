@@ -894,6 +894,14 @@ export interface ThreadStatusPill {
   pulse: boolean;
 }
 
+export function isForkMemberRunning(thread: SidebarThreadSummary) {
+  return (
+    !thread.hasPendingApprovals &&
+    !thread.hasPendingUserInput &&
+    (thread.remoteWorking || (thread.runtime?.status ?? thread.latestRun?.status) === "running")
+  );
+}
+
 type ThreadStatusInput = Pick<
   SidebarThreadSummary,
   | "hasActionableProposedPlan"
@@ -1362,8 +1370,8 @@ export function resolveThreadStatusPill(input: {
 
   const waiting = {
     label: msg("Waiting"),
-    colorClass: "text-sidebar-muted-foreground",
-    dotClass: "bg-sidebar-muted-foreground",
+    colorClass: "text-orange-800 dark:text-orange-300",
+    dotClass: "bg-orange-500",
     pulse: false,
   };
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) return waiting;
