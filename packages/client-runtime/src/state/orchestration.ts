@@ -209,6 +209,10 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),
+    retrySharedForkSummary: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:orchestration:retry-shared-fork-summary",
+      tag: ORCHESTRATION_V2_WS_METHODS.retrySharedForkSummary,
+    }),
     stopWorkflow: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:orchestration:stop-workflow",
       tag: ORCHESTRATION_V2_WS_METHODS.stopWorkflow,

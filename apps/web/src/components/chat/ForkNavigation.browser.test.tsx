@@ -4,7 +4,7 @@ import { userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 import { render } from "../../../test/render";
 import { useThreadRenameEditor } from "../ThreadRename";
-import { ForkSyncBadge, SharedForkDisclosure } from "./SharedForkUpdates";
+import { ForkSyncBadge, SharedForkDisclosure, SummaryFailure } from "./SharedForkUpdates";
 import { ForkList } from "./ForkNavigation";
 
 const family = ["original", "child"].map((id, i) => ({
@@ -89,7 +89,7 @@ it("shows just the shared status until clicked and collapses on a thread switch"
   await using screen = await render(view("original"));
   const status = screen.getByText("Shared Fork · 1 linked chat");
   const hint = screen.getByText(
-    "Ready replies are included with your next regular message and marked synced when it succeeds.",
+    "Replies sync locally when this chat is idle. Your next regular message includes them without starting an extra turn.",
   );
   await expect.element(status).toBeVisible();
   await expect.element(screen.getByText("Synced")).toBeVisible();
@@ -138,4 +138,40 @@ it("distinguishes incoming sync from task completion and loading", async () => {
   expect(screen.container.textContent).toBe("Checking…");
   await screen.rerender(<ForkSyncBadge data={[]} error="unavailable" />);
   expect(screen.container.textContent).toBe("Failed");
+});
+
+it("shows partial sync and enables manual retry only after automatic retries finish", async () => {
+  const failure = {
+    index: 2,
+    runId: RunId.make("failed"),
+    retries: 3,
+    reason: "Empty summary",
+    retrying: false,
+  };
+  const retry = vi.fn(async () => {});
+  const view = (retrying: boolean) => (
+    <>
+      <ForkSyncBadge
+        data={[
+          {
+            threadId: ThreadId.make("peer"),
+            pending: 1,
+            total: 38,
+            failed: !retrying,
+            failures: [{ ...failure, retrying }],
+          },
+        ]}
+        error={null}
+      />
+      <SummaryFailure failure={{ ...failure, retrying }} onRetry={retry} />
+    </>
+  );
+  const screen = await render(view(true));
+  expect(screen.container.textContent).toContain("37/38 Synced · 1 Retrying");
+  expect(screen.container.querySelector("button")).toBeNull();
+  await screen.rerender(view(false));
+  expect(screen.container.textContent).toContain("37/38 Synced · 1 Failed");
+  expect(screen.container.textContent).toContain("Empty summary");
+  await userEvent.click(screen.container.querySelector("button")!);
+  expect(retry).toHaveBeenCalledTimes(1);
 });

@@ -4,7 +4,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as FiberMap from "effect/FiberMap";
 import type { RunId, ServerSettings, ThreadId } from "@t3tools/contracts";
-import { sharedForkExchanges } from "@t3tools/shared/orchestrationV2Timeline";
+import { isActiveRun } from "./CommandPolicy.ts";
 import { forkParked } from "../serverActivation.ts";
 import { OrchestratorV2 } from "./Orchestrator.ts";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
@@ -26,6 +26,26 @@ export const layer = Layer.effectDiscard(
     const store = yield* ProjectionStoreV2;
     const summaries = yield* SharedForkSummaries;
     const settings = yield* ServerSettingsService;
+    const refresh = Effect.fn("SharedForkSummaryWorker.refresh")(
+      function* (id: ThreadId, group: ThreadId, summarize?: "all" | { runId: RunId }) {
+        const { thread, runs } = yield* store.getThreadRecords(id, ["runs"]);
+        if (thread.archivedAt || thread.deletedAt || thread.lineage.sharedFork?.groupId !== group)
+          return;
+        const pairs = yield* store.getSharedForkUpdates(thread, runs);
+        // An idle transition only syncs local references. A new reply may generate its
+        // own summary, never regenerate older replies just because a peer went idle.
+        if (summarize) {
+          const source =
+            summarize === "all" ? pairs : pairs.filter((pair) => pair.runId === summarize.runId);
+          yield* summaries.prepare(thread, source, "backfill");
+        }
+        yield* summaries.syncLocal(thread, runs, pairs);
+      },
+      (effect, id) =>
+        effect.pipe(
+          Effect.catch(() => Effect.logWarning("Could not sync shared fork", { threadId: id })),
+        ),
+    );
     // Subscribe before reading settings so a change during startup cannot get lost.
     const changes = yield* settings.subscribeChanges;
     let previous: ServerSettings | undefined;
@@ -39,27 +59,11 @@ export const layer = Layer.effectDiscard(
           return;
         const before = previous;
         previous = next;
-        if (!next.sharedForkSummaryModel && !Object.keys(next.sharedForkSummaryOverrides).length)
-          return;
-        const active = yield* store.listActiveThreads();
-        for (const entry of active) {
+        for (const entry of yield* store.listActiveThreads()) {
           const group = entry.lineage.sharedFork?.groupId;
-          if (!group || !needsBackfill(before, next, group)) continue;
-          yield* Effect.gen(function* () {
-            const { thread, runs } = yield* store.getThreadRecords(entry.id, ["runs"]);
-            if (
-              thread.archivedAt ||
-              thread.deletedAt ||
-              thread.lineage.sharedFork?.groupId !== group
-            )
-              return;
-            const pairs = yield* store.getSharedForkUpdates(thread, runs);
-            yield* summaries.prepare(thread, pairs, "backfill");
-          }).pipe(
-            Effect.catch(() =>
-              Effect.logWarning("Could not backfill shared fork", { threadId: entry.id }),
-            ),
-          );
+          if (!group) continue;
+          const generate = needsBackfill(before, next, group);
+          if (!before || generate) yield* refresh(entry.id, group, generate ? "all" : undefined);
         }
       },
       Effect.catch(() => Effect.logWarning("Could not list shared forks for backfill")),
@@ -76,7 +80,11 @@ export const layer = Layer.effectDiscard(
     const jobs = yield* FiberMap.make<RunId>();
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (event.type !== "run.updated" || event.payload.status !== "completed")
+        if (
+          event.type !== "run.updated" ||
+          isActiveRun(event.payload) ||
+          event.payload.status === "queued"
+        )
           return Effect.void;
         const run = event.payload;
         const threadId = event.threadId;
@@ -84,33 +92,16 @@ export const layer = Layer.effectDiscard(
           jobs,
           run.id,
           Effect.gen(function* () {
-            const preferences = yield* settings.getSettings;
-            if (
-              !preferences.sharedForkSummaryModel &&
-              !Object.keys(preferences.sharedForkSummaryOverrides).length
-            )
-              return;
             const { thread } = yield* store.getThreadRecords(threadId, []);
             const link = thread.lineage.sharedFork;
-            if (
-              !link ||
-              thread.deletedAt ||
-              thread.archivedAt ||
-              run.ordinal <= link.afterOrdinal ||
-              !summaryModel(preferences, link.groupId)
-            )
-              return;
-            const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"], {
-              turnItemRunIds: [run.id],
-              turnItemTypes: ["user_message", "assistant_message"],
-            });
-            const pairs = sharedForkExchanges([run], turnItems, link.afterOrdinal);
-            const result = yield* summaries.prepare(
-              thread,
-              pairs.map((pair) => ({ ...pair, threadId })),
-            );
-            if (result.skipped.length)
-              yield* Effect.logWarning("Shared fork summary pending", { threadId, runId: run.id });
+            if (!link || thread.deletedAt || thread.archivedAt) return;
+            // Even a cancelled turn can leave this recipient idle with new incoming replies.
+            yield* refresh(threadId, link.groupId);
+            if (run.status !== "completed" || run.ordinal <= link.afterOrdinal) return;
+            for (const peer of yield* store.listActiveThreads(thread.projectId)) {
+              if (peer.id !== threadId && peer.lineage.sharedFork?.groupId === link.groupId)
+                yield* refresh(peer.id, link.groupId, { runId: run.id });
+            }
           }).pipe(
             Effect.catch(() =>
               Effect.logWarning("Could not prepare shared fork summary", {

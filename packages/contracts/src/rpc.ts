@@ -2435,6 +2435,14 @@ const WsOrchestrationV2GetThreadLinkMetadataRpc = Rpc.make(
     error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
   },
 );
+const WsOrchestrationV2RetrySharedForkSummaryRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.retrySharedForkSummary,
+  {
+    payload: OrchestrationV2RpcSchemas.retrySharedForkSummary.input,
+    success: OrchestrationV2RpcSchemas.retrySharedForkSummary.output,
+    error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsOrchestrationV2GetWorktreeThreadIdsRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds,
@@ -3019,6 +3027,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SearchThreadStreamRpc,
   WsOrchestrationV2GetArchivedShellSnapshotRpc,
   WsOrchestrationV2GetSharedForkSyncRpc,
+  WsOrchestrationV2RetrySharedForkSummaryRpc,
   WsOrchestrationV2GetThreadFamilyRpc,
   WsOrchestrationV2GetThreadTitlesRpc,
   WsOrchestrationV2GetThreadLinkMetadataRpc,

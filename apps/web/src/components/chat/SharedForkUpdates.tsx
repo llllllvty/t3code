@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { useAtomValue } from "@effect/atom-react";
 import { ChevronRightIcon } from "lucide-react";
 import { SharedForkModel } from "./SharedForkModel";
 import { T, useGT } from "gt-react";
@@ -11,13 +13,6 @@ import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { useEnvironmentQuery } from "../../state/query";
 
 type Thread = Pick<OrchestrationV2AppThread, "id" | "projectId" | "lineage">;
-
-type SyncResult = readonly {
-  threadId: ThreadId;
-  pending: number;
-  failed: boolean;
-  summarizing?: boolean;
-}[];
 
 function useForkSync(
   environmentId: EnvironmentId,
@@ -65,7 +60,7 @@ export function ForkSyncBadge({
   error,
   peerId,
 }: {
-  data: SyncResult | null;
+  data: ReturnType<typeof useForkSync>["data"];
   error: string | null;
   peerId?: ThreadId;
 }) {
@@ -74,6 +69,11 @@ export function ForkSyncBadge({
   const failed = !!error || rows?.some((row) => row.failed);
   const count = rows?.reduce((sum, row) => sum + row.pending, 0) ?? 0;
   const generating = rows?.some((row) => row.summarizing);
+  const failures = rows?.flatMap((row) => row.failures ?? []) ?? [];
+  const failedCount = failures.filter((item) => !item.retrying).length;
+  const total = rows?.reduce((sum, row) => sum + (row.total ?? row.pending), 0) ?? 0;
+  const synced = total - count;
+  const retrying = failures.length - failedCount;
   const label = failed
     ? gt`Failed`
     : !data
@@ -95,7 +95,12 @@ export function ForkSyncBadge({
   return (
     <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-2xs font-medium text-muted-foreground">
       <span aria-hidden="true" className={color + " size-1.5 rounded-full"} />
-      {label}
+      {!error && failures.length && !peerId ? gt`${synced}/${total} Synced · ` : null}
+      {!error && failedCount
+        ? gt`${failedCount} Failed`
+        : !error && retrying
+          ? gt`${retrying} Retrying`
+          : label}
     </span>
   );
 }
@@ -114,20 +119,71 @@ export function LineageForkSync({
   return <ForkSyncBadge data={sync.data} error={sync.error} peerId={peerId} />;
 }
 
+export function SummaryFailure({
+  failure,
+  onRetry,
+}: {
+  failure: NonNullable<
+    NonNullable<ReturnType<typeof useForkSync>["data"]>[number]["failures"]
+  >[number];
+  onRetry?: () => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const gt = useGT();
+  const { retries, index } = failure;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/50 px-2 py-1.5">
+      <div className="min-w-0 flex-1">
+        <p className="font-medium">{gt`Reply ${index} · ${retries}/3 automatic retries`}</p>
+        <p className="text-muted-foreground">{failure.reason}</p>
+      </div>
+      {failure.retrying ? (
+        <T>Retrying…</T>
+      ) : (
+        onRetry &&
+        retries === 3 && (
+          <button
+            type="button"
+            disabled={busy}
+            className="rounded-md border bg-background px-2 py-1 font-medium hover:bg-muted disabled:opacity-50"
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await onRetry();
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <T>Retry</T>
+          </button>
+        )
+      )}
+    </div>
+  );
+}
+
 function PeerReplies({
   environmentId,
   threadId,
   title,
   afterOrdinal,
+  recipientId,
   sync,
 }: {
   environmentId: EnvironmentId;
   threadId: ThreadId;
   title: string;
   afterOrdinal: number;
+  recipientId: ThreadId;
   sync: ReturnType<typeof useForkSync>;
 }) {
   const gt = useGT();
+  const retry = useAtomCommand(orchestrationEnvironment.retrySharedForkSummary);
+  const canRetry = useAtomValue(
+    orchestrationEnvironment.retrySharedForkSummary.permissionAtom(environmentId),
+  );
+  const row = sync.data?.find((item) => item.threadId === threadId);
   const ref = scopeThreadRef(environmentId, threadId);
   const projection = useThreadProjection(ref)?.projection;
   const error = useThreadError(ref);
@@ -140,6 +196,28 @@ function PeerReplies({
         <h4 className="truncate font-medium">{title}</h4>
         <ForkSyncBadge data={sync.data} error={sync.error} peerId={threadId} />
       </div>
+      {row?.failures?.map((failure) => (
+        <SummaryFailure
+          key={failure.runId}
+          failure={failure}
+          {...(canRetry
+            ? {
+                onRetry: async () => {
+                  await retry({
+                    environmentId,
+                    input: { threadId: recipientId, runId: failure.runId },
+                  });
+                  sync.refresh();
+                },
+              }
+            : {})}
+        />
+      ))}
+      {row?.failed && !row.failures?.length && (
+        <p>
+          <T>Could not sync replies. Check the summary model and provider settings.</T>
+        </p>
+      )}
       {error && (
         <p role="alert">
           <T>Could not load shared replies.</T>
@@ -186,6 +264,7 @@ export function SharedForkUpdates({
             key={peer.id}
             environmentId={environmentId}
             threadId={peer.id}
+            recipientId={thread.id}
             title={peer.title}
             afterOrdinal={boundary}
             sync={sync}
@@ -212,9 +291,9 @@ export function SharedForkUpdates({
                 final replies to the chosen model. Set the default in Settings → Threads.
               </T>
             </p>
-            {sync.data?.some((row) => row.failed) && (
+            {sync.error && (
               <p className="text-warning-foreground">
-                <T>Unsynced replies will retry on your next regular message.</T>
+                <T>Could not check shared fork status.</T>
               </p>
             )}
           </div>
@@ -257,8 +336,8 @@ export function SharedForkDisclosure({
       <div className="mt-1 max-h-64 overflow-y-auto rounded-lg border bg-background px-3 pt-2">
         <p className="pb-2 text-muted-foreground">
           <T>
-            Ready replies are included with your next regular message and marked synced when it
-            succeeds.
+            Replies sync locally when this chat is idle. Your next regular message includes them
+            without starting an extra turn.
           </T>
         </p>
         {open && controls}

@@ -4411,6 +4411,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   searchThreadStream: "orchestration.searchThreadStream",
   getArchivedShellSnapshot: "orchestration.getArchivedShellSnapshot",
   getSharedForkSync: "orchestration.getSharedForkSync",
+  retrySharedForkSummary: "orchestration.retrySharedForkSummary",
   getThreadFamily: "orchestration.getThreadFamily",
   getThreadTitles: "orchestration.getThreadTitles",
   getThreadLinkMetadata: "orchestration.getThreadLinkMetadata",
@@ -5248,12 +5249,28 @@ export const OrchestrationV2RpcSchemas = {
     input: OrchestrationV2GetArchivedShellSnapshotInput,
     output: OrchestrationV2ArchivedShellSnapshot,
   },
+  retrySharedForkSummary: {
+    input: Schema.Struct({ threadId: ThreadId, runId: RunId }),
+    output: Schema.Void,
+  },
   getSharedForkSync: {
     input: Schema.Struct({ threadId: ThreadId }),
     output: Schema.Array(
       Schema.Struct({
         threadId: ThreadId,
-        pending: PositiveInt,
+        pending: NonNegativeInt,
+        total: Schema.optionalKey(PositiveInt),
+        failures: Schema.optionalKey(
+          Schema.Array(
+            Schema.Struct({
+              runId: RunId,
+              index: PositiveInt,
+              reason: Schema.String,
+              retries: NonNegativeInt,
+              retrying: Schema.Boolean,
+            }),
+          ),
+        ),
         failed: Schema.Boolean,
         summarizing: Schema.optionalKey(Schema.Boolean),
       }),

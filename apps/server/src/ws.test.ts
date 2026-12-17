@@ -4120,6 +4120,25 @@ it.effect(
       });
       const call = yield* makeOmittableShellWireCaller();
       const read = () => call(ORCHESTRATION_V2_WS_METHODS.getSharedForkSync, { threadId: target });
+      // A busy recipient keeps replies pending until idle or acknowledged.
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("active-recipient"),
+            threadId: target,
+            type: "run.created",
+            occurredAt: now,
+            payload: {
+              ...run,
+              id: RunId.make("active"),
+              threadId: target,
+              userMessageId: MessageId.make("active"),
+              status: "running",
+              completedAt: null,
+            },
+          },
+        ],
+      });
       assert.deepEqual(yield* read(), [{ threadId: peer, pending: 1, failed: false }]);
       for (const status of ["failed", "completed"] as const) {
         yield* sink.write({
@@ -4132,7 +4151,7 @@ it.effect(
               payload: {
                 ...run,
                 id: RunId.make(status),
-                ordinal: status === "failed" ? 1 : 2,
+                ordinal: status === "failed" ? 2 : 3,
                 threadId: target,
                 userMessageId: MessageId.make(status),
                 sharedForkRunIds: [runId],

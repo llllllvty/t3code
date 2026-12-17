@@ -561,6 +561,7 @@ export interface OrchestratorV2Shape {
   }) => Effect.Effect<OrchestrationV2TurnItem | null, OrchestratorV2Error>;
   readonly getSharedForkSync: (
     threadId: ThreadId,
+    retryRunId?: RunId,
   ) => Effect.Effect<ReturnType<typeof sharedForkSyncSummary>, OrchestratorProjectionError>;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
@@ -19967,15 +19968,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
     }),
     getSharedForkSync: Effect.fn("OrchestratorV2.getSharedForkSync")(
-      function* (threadId: ThreadId) {
+      function* (threadId: ThreadId, retryRunId?: RunId) {
         const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
         if (thread.deletedAt !== null || !thread.lineage.sharedFork) return [];
         const pending = yield* projectionStore.getSharedForkUpdates(thread, runs);
-        const { updates, skipped } = yield* summaries.prepare(thread, pending, "inspect");
-        return sharedForkSyncSummary(runs, pending, {
-          ready: new Set(updates.map((update) => update.runId)),
-          failed: new Set(skipped),
-        });
+        if (retryRunId !== undefined) {
+          const pair = pending.find((item) => item.runId === retryRunId);
+          if (pair && !thread.archivedAt) yield* summaries.prepare(thread, [pair], "manual");
+          return [];
+        }
+        return yield* summaries.inspect(thread, runs, pending);
       },
       (effect, threadId) =>
         effect.pipe(
