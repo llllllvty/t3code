@@ -269,6 +269,14 @@ export function createFilesystemEnvironmentAtoms<R, E>(
       execute: ({ path }: { readonly path: string; readonly failureKey: string }) =>
         request(WS_METHODS.filesystemGetMetadata, { paths: [path] }),
     }),
+    machineRead: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:filesystem:machine-read",
+      tag: WS_METHODS.machineFileRead,
+    }),
+    machineWrite: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:filesystem:machine-write",
+      tag: WS_METHODS.machineFileWrite,
+    }),
     browse: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:browse",
       tag: WS_METHODS.filesystemBrowse,

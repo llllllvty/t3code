@@ -124,6 +124,10 @@
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
     },
+    "./machineFiles": {
+      "types": "./src/machineFiles.ts",
+      "import": "./src/machineFiles.ts"
+    },
     "./sshRoute": {
       "types": "./src/sshRoute.ts",
       "import": "./src/sshRoute.ts"

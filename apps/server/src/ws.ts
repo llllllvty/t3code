@@ -1,3 +1,4 @@
+import { machineFile } from "./machineFiles.ts";
 import {
   AgentToolsListError,
   GitCommandError,
@@ -4635,6 +4636,8 @@ const layerWsRpc = (
             ),
           [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
+          [WS_METHODS.machineFileRead]: (input) => machineFile(input),
+          [WS_METHODS.machineFileWrite]: (input) => machineFile(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
               Effect.mapError(

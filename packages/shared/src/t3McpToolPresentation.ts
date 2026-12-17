@@ -431,6 +431,11 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Ask", "Asking", "Asked", "to move this thread to another environment"],
     "thread-update",
   ),
+  t3_machine_files: tool(["Access", "Accessing", "Accessed", "SSH files"], "environment-links"),
+  t3_machine_file_block: tool(
+    ["Transfer", "Transferring", "Transferred", "a file block"],
+    "environment-links",
+  ),
   t3_environment_links: tool(
     ["List", "Listing", "Listed", "linked environments"],
     "environment-links",

@@ -1,3 +1,6 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
@@ -41,6 +44,9 @@ import {
   ThreadMetadataMcpUpdateInput,
   ThreadMetadataMcpUpdateResult,
   TrimmedNonEmptyString,
+  EnvironmentId,
+  MachineFileRequest,
+  MachineFileResult,
 } from "@t3tools/contracts";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
@@ -354,9 +360,44 @@ const ThreadHandoffTool = Tool.make("t3_thread_handoff", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
 
+const fileDependencies = [
+  ...dependencies,
+  FileSystem.FileSystem,
+  Path.Path,
+  SecureRandom.SecureRandom,
+];
+const MachineBlockTool = Tool.make("t3_machine_file_block", {
+  description: "Internal SSH file operation for an authorized T3 peer.",
+  parameters: Schema.Struct({ request: MachineFileRequest }),
+  success: Schema.Struct({ result: MachineFileResult }),
+  dependencies: fileDependencies,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.linkedCallersOnly);
+
+const MachineFilesTool = Tool.make("t3_machine_files", {
+  description:
+    "List a directory, read a UTF-8 preview or copy a file or directory over an existing SSH link. Use this for uploads and downloads instead of starting temporary HTTP servers. Get IDs from t3_environment_links. Omit an ID for this machine. Use absolute paths. Copy takes an existing destinationDirectory, preserves names, verifies SHA-256 and never overwrites. Requires Full Access on both sides. If denied, ask for manual Browse Files transfer.",
+  parameters: Schema.Struct({
+    operation: Schema.Literals(["list", "read", "copy"]),
+    sourceEnvironmentId: Schema.optionalKey(EnvironmentId),
+    path: TrimmedNonEmptyString,
+    destinationEnvironmentId: Schema.optionalKey(EnvironmentId),
+    destinationDirectory: Schema.optionalKey(TrimmedNonEmptyString),
+  }),
+  success: Schema.Struct({ text: Schema.String }),
+  dependencies: [...fileDependencies, PeerForwarding.PeerForwarding, PeerLinks.PeerLinks],
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileLinksOff);
+
 const EnvironmentLinksTool = Tool.make("t3_environment_links", {
   description:
-    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
+    "List linked environments (the user's other machines) and whether each answers now. Use t3_machine_files for SSH file transfers, never serve files with temporary HTTP servers. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
   success: OrchestratorMcpEnvironmentLinksResult,
   failure: OrchestratorMcpFailure,
   failureMode: "return",
@@ -416,6 +457,8 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadInterruptTool,
   ThreadForceStopTool,
   EnvironmentLinksTool,
+  MachineFilesTool,
+  MachineBlockTool,
   EnvironmentLinkTool,
   EnvironmentUnlinkTool,
   ThreadHandoffTool,

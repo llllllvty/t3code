@@ -25,6 +25,7 @@ export function MachineTrigger({
   online,
   selected,
   rename,
+  browse,
   children,
 }: {
   source: EnvironmentId | null;
@@ -32,6 +33,7 @@ export function MachineTrigger({
   online: boolean;
   selected: boolean;
   rename: () => void;
+  browse: () => void;
   children: React.ReactNode;
 }) {
   const gt = useGT();
@@ -146,6 +148,7 @@ export function MachineTrigger({
     const levels = AuthMcpClientAccess.literals;
     const action = await api.contextMenu.show(
       [
+        ...(source ? [{ id: "browse", label: gt`Browse Files`, disabled: !online }] : []),
         { id: "rename", label: gt`Rename` },
         ...(source
           ? [
@@ -165,6 +168,7 @@ export function MachineTrigger({
       { x: event.clientX, y: event.clientY },
       contextMenuSourceOf(event),
     );
+    if (action === "browse") return browse();
     if (action === "rename") return rename();
     const next = levels.find((level) => level === action);
     if (

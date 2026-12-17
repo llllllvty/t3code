@@ -1,3 +1,4 @@
+import { MachineFilesDialog } from "./MachineFilesDialog";
 import { T, useGT, Var } from "gt-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -76,6 +77,7 @@ export function MachineBar({ context }: { context: MachineContext | null }) {
   const navigate = useNavigate();
   const primaryId = usePrimaryEnvironmentId();
   const [renaming, setRenaming] = useState<EnvironmentId | null>(null);
+  const [files, setFiles] = useState<EnvironmentId | null>(null);
   const renameTarget = useEnvironment(renaming);
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -147,6 +149,7 @@ export function MachineBar({ context }: { context: MachineContext | null }) {
                 selected={!!current && !automatic}
                 online={online}
                 rename={() => setRenaming(id)}
+                browse={() => setFiles(id)}
               >
                 <EnvironmentMachineIcon
                   kind={resolveEnvironmentMachineKind(machine.serverConfig ?? null)}
@@ -254,6 +257,20 @@ export function MachineBar({ context }: { context: MachineContext | null }) {
         >
           <PlusIcon className="size-3" /> <T>Add SSH</T>
         </Button>
+      )}
+      {files && primaryId && (
+        <MachineFilesDialog
+          local={primaryId}
+          remote={files}
+          onClose={() => setFiles(null)}
+          machines={environments
+            .filter(
+              (m) =>
+                m.connection.phase === "connected" &&
+                (m.environmentId === primaryId || m.entry.target._tag === "SshConnectionTarget"),
+            )
+            .map((m) => ({ id: m.environmentId, label: m.label }))}
+        />
       )}
       {renameTarget && (
         <RenameEnvironmentDialog

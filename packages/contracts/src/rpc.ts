@@ -112,6 +112,10 @@ import { ClientActivityReportInput } from "./background.ts";
 import {
   FilesystemGetMetadataInput,
   FilesystemGetMetadataResult,
+  MachineFileRead,
+  MachineFileWrite,
+  MachineFileResult,
+  MachineFileError,
   FilesystemBrowseInput,
   FilesystemBrowseResult,
   FilesystemBrowseError,
@@ -535,6 +539,8 @@ export const WS_METHODS = {
 
   shellOpenInEditor: "shell.openInEditor",
 
+  machineFileRead: "filesystem.machineRead",
+  machineFileWrite: "filesystem.machineWrite",
   filesystemBrowse: "filesystem.browse",
   workspaceListFolders: "workspace.listFolders",
   workspaceScanFolders: "workspace.scanFolders",
@@ -1899,6 +1905,16 @@ const WsFilesystemGetMetadataRpc = Rpc.make(WS_METHODS.filesystemGetMetadata, {
   error: EnvironmentAuthorizationError,
 });
 
+const WsMachineReadRpc = Rpc.make(WS_METHODS.machineFileRead, {
+  payload: MachineFileRead,
+  success: MachineFileResult,
+  error: Schema.Union([MachineFileError, EnvironmentAuthorizationError]),
+});
+const WsMachineWriteRpc = Rpc.make(WS_METHODS.machineFileWrite, {
+  payload: MachineFileWrite,
+  success: MachineFileResult,
+  error: Schema.Union([MachineFileError, EnvironmentAuthorizationError]),
+});
 const WsFilesystemBrowseRpc = Rpc.make(WS_METHODS.filesystemBrowse, {
   payload: FilesystemBrowseInput,
   success: FilesystemBrowseResult,
@@ -2414,6 +2430,14 @@ const WsOrchestrationV2GetSharedForkSyncRpc = Rpc.make(
     error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
   },
 );
+const WsOrchestrationV2RetrySharedForkSummaryRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.retrySharedForkSummary,
+  {
+    payload: OrchestrationV2RpcSchemas.retrySharedForkSummary.input,
+    success: OrchestrationV2RpcSchemas.retrySharedForkSummary.output,
+    error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
+  },
+);
 
 const WsOrchestrationV2GetThreadFamilyRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getThreadFamily, {
   payload: OrchestrationV2RpcSchemas.getThreadFamily.input,
@@ -2433,14 +2457,6 @@ const WsOrchestrationV2GetThreadLinkMetadataRpc = Rpc.make(
     payload: OrchestrationV2RpcSchemas.getThreadLinkMetadata.input,
     success: OrchestrationV2RpcSchemas.getThreadLinkMetadata.output,
     error: Schema.Union([OrchestrationV2GetShellSnapshotError, EnvironmentAuthorizationError]),
-  },
-);
-const WsOrchestrationV2RetrySharedForkSummaryRpc = Rpc.make(
-  ORCHESTRATION_V2_WS_METHODS.retrySharedForkSummary,
-  {
-    payload: OrchestrationV2RpcSchemas.retrySharedForkSummary.input,
-    success: OrchestrationV2RpcSchemas.retrySharedForkSummary.output,
-    error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
   },
 );
 
@@ -2934,6 +2950,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsProjectsWriteFileRpc,
   WsProjectsMutateRpc,
   WsShellOpenInEditorRpc,
+  WsMachineReadRpc,
+  WsMachineWriteRpc,
   WsFilesystemBrowseRpc,
   WsWorkspaceListFoldersRpc,
   WsWorkspaceScanFoldersRpc,

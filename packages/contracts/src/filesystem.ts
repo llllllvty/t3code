@@ -90,3 +90,53 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     } as any);
   }
 }
+
+export const MACHINE_BLOCK_BYTES = 192 * 1024;
+const filePath = Schema.NonEmptyString.check(Schema.isMaxLength(4096));
+const ticket = Schema.String.check(Schema.isUUID());
+export const MachineFileRead = Schema.Union([
+  Schema.Struct({ op: Schema.Literal("inspect"), path: filePath }),
+  Schema.Struct({ op: Schema.Literal("read"), path: filePath, offset: NonNegativeInt }),
+  Schema.Struct({ op: Schema.Literal("hash"), path: filePath }),
+]);
+export const MachineFileWrite = Schema.Union([
+  Schema.Struct({ op: Schema.Literals(["mkdir", "begin"]), directory: filePath, name: filePath }),
+  Schema.Struct({
+    op: Schema.Literal("append"),
+    ticket,
+    offset: NonNegativeInt,
+    data: Schema.String.check(Schema.isMaxLength((MACHINE_BLOCK_BYTES * 4) / 3)),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("commit"),
+    ticket,
+    size: NonNegativeInt,
+    sha256: Schema.String,
+  }),
+  Schema.Struct({ op: Schema.Literal("abort"), ticket }),
+]);
+export const MachineFileRequest = Schema.Union([MachineFileRead, MachineFileWrite]);
+export type MachineFileRequest = typeof MachineFileRequest.Type;
+export const MachineEntry = Schema.Struct({
+  name: Schema.String,
+  path: filePath,
+  kind: Schema.Literals(["file", "directory", "unsupported"]),
+  size: NonNegativeInt,
+});
+export type MachineEntry = typeof MachineEntry.Type;
+export const MachineFileResult = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("listing"),
+    entry: MachineEntry,
+    parent: filePath,
+    entries: Schema.Array(MachineEntry),
+  }),
+  Schema.Struct({ type: Schema.Literal("block"), data: Schema.String, bytes: NonNegativeInt }),
+  Schema.Struct({ type: Schema.Literal("digest"), sha256: Schema.String }),
+  Schema.Struct({ type: Schema.Literal("started"), ticket, path: filePath }),
+  Schema.Struct({ type: Schema.Literal("done"), path: filePath }),
+]);
+export type MachineFileResult = typeof MachineFileResult.Type;
+export class MachineFileError extends Schema.TaggedError<MachineFileError>()("MachineFileError", {
+  message: Schema.String,
+}) {}

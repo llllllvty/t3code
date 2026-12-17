@@ -1,4 +1,12 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { machineFile, makeMachineFile } from "../../../machineFiles.ts";
+import {
+  copyMachinePath,
+  inspectPath,
+  previewFile,
+  type MachinePort,
+} from "@t3tools/shared/machineFiles";
+import { MachineFileError, type EnvironmentId, OrchestratorMcpFailure } from "@t3tools/contracts";
 import { OrchestratorToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
@@ -279,6 +287,92 @@ const handlers = {
           } in a card. End your turn: the thread moves if they accept and stays here if they decline. Do not ask again.`,
         };
       }),
+  ),
+  t3_machine_file_block: McpToolAccess.writesEnvironment(
+    ({ request }) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (!scope.client?.linked || scope.linkedEnvironments === false)
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Requires an authorized peer.",
+          });
+        return {
+          result: yield* machineFile(request).pipe(
+            Effect.mapError(
+              (error) =>
+                new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+            ),
+          ),
+        };
+      }),
+    { linkedCallers: "allowed" },
+  ),
+  t3_machine_files: McpToolAccess.writesEnvironment((input, check) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
+      const links = yield* PeerLinks.PeerLinks;
+      const forwarding = yield* PeerForwarding.PeerForwarding;
+      const from = PeerForwarding.remoteTarget(scope, input.sourceEnvironmentId);
+      const to = PeerForwarding.remoteTarget(scope, input.destinationEnvironmentId);
+      if (input.operation === "copy" ? !input.destinationDirectory || from === to : !from)
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message:
+            "Choose an SSH source for list/read or two different machines and a destination directory for copy.",
+        });
+      const local = yield* makeMachineFile;
+      const callerContext = yield* Effect.context<Effect.Services<typeof check>>();
+      const port =
+        (target: EnvironmentId | undefined): MachinePort =>
+        (request) =>
+          Effect.gen(function* () {
+            yield* check.pipe(Effect.provide(callerContext));
+            if (!target) return yield* local(request);
+            const link = yield* links.get(target);
+            if (Option.isNone(link) || !link.value.sshTunnel || link.value.access !== "full-access")
+              return yield* new MachineFileError({
+                message: "Full Access SSH link required. Use Browse Files for manual transfer.",
+              });
+            const reply = yield* forwarding.call(
+              scope,
+              OrchestratorToolkit.tools.t3_machine_file_block,
+              target,
+              { request },
+            );
+            return reply.result;
+          }).pipe(Effect.mapError((error) => new MachineFileError({ message: error.message })));
+      const source = port(from);
+      return yield* Effect.gen(function* () {
+        if (input.operation === "read")
+          return { text: (yield* previewFile(source, input.path)).slice(0, 32000) };
+        if (input.operation === "list") {
+          const listing = yield* inspectPath(source, input.path);
+          return {
+            text:
+              listing.entries
+                .slice(0, 500)
+                .map((item) => [item.kind, item.size, item.name].join(" "))
+                .join("\n") + (listing.entries.length > 500 ? "\nFirst 500 entries only." : ""),
+          };
+        }
+        const result = yield* copyMachinePath(
+          source,
+          port(to),
+          input.path,
+          input.destinationDirectory!,
+        );
+        return {
+          text: `Verified ${result.files} files, ${result.bytes} bytes. SHA-256 ${result.sha256 ?? "verified per file"}`,
+        };
+      }).pipe(
+        Effect.mapError(
+          (error) =>
+            new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message }),
+        ),
+      );
+    }),
   ),
   t3_environment_links: McpToolAccess.reads(() =>
     Effect.gen(function* () {

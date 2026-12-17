@@ -1,3 +1,7 @@
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import { SshRoute, sshRouteFile } from "@t3tools/shared/sshRoute";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -533,8 +537,14 @@ const seedLaptopThreads = Layer.effectDiscard(
  * Environment A: its own orchestrator toolkit with forwarding, and a thread
  * caller whose modes the test picks. Its local threads never matter here.
  */
-const makeLaptop = Effect.gen(function* () {
-  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+const buildLaptop = Effect.fn("test.buildLaptop")(function* (desktop: boolean) {
+  const linking = yield* layerLinkingEnvironment(
+    laptop,
+    undefined,
+    undefined,
+    undefined,
+    desktop,
+  ).pipe(Layer.build);
   const layerLaptopCore = layerOrchestrationCore("peer-forwarding-laptop").pipe(
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
@@ -601,9 +611,10 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return { linking, links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
 });
 
+const makeLaptop = buildLaptop(false);
 const setupLinked = (access: AuthMcpClientAccess = "auto") =>
   Effect.gen(function* () {
     const seen = yield* Ref.make<Seen>(nothingSeen);
@@ -1018,6 +1029,78 @@ it.effect("refuses what a linked environment cannot take before anything leaves"
         expect(failureOf(relayed), name).toMatchObject({ code: "capability_denied" });
       }
       expect(yield* Ref.get(b.bearers)).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const encodeRoute = Schema.encodeEffect(SshRoute);
+it.effect("copies SSH files through peer tools only after a Full Access upgrade", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const session = yield* Ref.make("");
+      const b = yield* serveBox(seen, session);
+      const a = yield* buildLaptop(true);
+      const fs = Context.get(a.linking, FileSystem.FileSystem);
+      const path = Context.get(a.linking, Path.Path);
+      const root = Context.get(a.linking, ServerConfig.ServerConfig).stateDir;
+      const route = yield* encodeRoute({
+        pid: process.pid,
+        port: Number(new URL(b.url).port),
+      });
+      yield* fs.writeFileString(path.join(root, sshRouteFile(box.environmentId)), route);
+      const link = Effect.fn("test.link")(function* (access: "approval-required" | "full-access") {
+        const pairing = yield* b.auth.issuePairingCredential({ access, purpose: "peer-link" });
+        yield* a.links.link({
+          url: b.url,
+          access,
+          pairingCode: pairing.credential,
+          sshTunnel: true,
+          expectedEnvironmentId: box.environmentId,
+          ...(access === "full-access" ? { sshPreviousAccess: "approval-required" as const } : {}),
+        });
+        yield* Ref.set(session, (yield* b.linkedSessions)[0]!.sessionId);
+      });
+      const src = path.join(root, "sample.txt");
+      const dest = path.join(root, "inbox");
+      yield* fs.makeDirectory(dest);
+      yield* fs.writeFileString(src, "hello");
+      const send = {
+        operation: "copy",
+        path: src,
+        destinationEnvironmentId: box.environmentId,
+        destinationDirectory: dest,
+      };
+      yield* link("approval-required");
+      expect((yield* a.call("thread:laptop-full", "t3_machine_files", send)).isError).toBe(true);
+      expect(yield* fs.readDirectory(dest)).toEqual([]);
+      yield* link("full-access");
+      expect((yield* a.call("thread:laptop-plan", "t3_machine_files", send)).isError).toBe(true);
+      const result = yield* a.call("thread:laptop-full", "t3_machine_files", send);
+      expect(result.structuredContent).toMatchObject({
+        text: expect.stringContaining("Verified 1 files"),
+      });
+      const read = yield* a.call("thread:laptop-full", "t3_machine_files", {
+        operation: "read",
+        sourceEnvironmentId: box.environmentId,
+        path: path.join(dest, "sample.txt"),
+      });
+      expect(read.structuredContent).toEqual({ text: "hello" });
+      const data = Uint8Array.from({ length: 240000 }, (_, i) => i % 256);
+      const remoteFile = path.join(root, "remote.bin");
+      yield* fs.writeFile(remoteFile, data);
+      const download = yield* a.call("thread:laptop-full", "t3_machine_files", {
+        operation: "copy",
+        sourceEnvironmentId: box.environmentId,
+        path: remoteFile,
+        destinationDirectory: dest,
+      });
+      expect(download.structuredContent).toMatchObject({
+        text: expect.stringContaining("240000 bytes"),
+      });
+      expect(Buffer.from(yield* fs.readFile(path.join(dest, "remote.bin"))).equals(data)).toBe(
+        true,
+      );
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
