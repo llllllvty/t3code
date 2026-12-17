@@ -1,3 +1,4 @@
+import { SharedForkSummaries } from "./SharedForkSummaries.ts";
 import { sharedForkSyncSummary } from "@t3tools/shared/orchestrationV2Timeline";
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -1901,6 +1902,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const summaries = yield* SharedForkSummaries;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -19969,7 +19971,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
         if (thread.deletedAt !== null || !thread.lineage.sharedFork) return [];
         const pending = yield* projectionStore.getSharedForkUpdates(thread, runs);
-        return sharedForkSyncSummary(runs, pending);
+        const { updates, skipped } = yield* summaries.prepare(thread, pending, "inspect");
+        return sharedForkSyncSummary(runs, pending, {
+          ready: new Set(updates.map((update) => update.runId)),
+          failed: new Set(skipped),
+        });
       },
       (effect, threadId) =>
         effect.pipe(
@@ -20159,6 +20165,7 @@ export const layer: Layer.Layer<
   | RuntimePolicyV2
   | ServerSettings.ServerSettingsService
   | TaskFolderStore.TaskFolderStore
+  | SharedForkSummaries
   | ThreadForkServiceV2
 > = Layer.effect(OrchestratorV2, makeOrchestrator()).pipe(
   // Layers memoize by reference, so this is the tracker ThreadLaunchService holds workspaces in.

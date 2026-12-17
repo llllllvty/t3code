@@ -3181,7 +3181,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   keepRecordedRunField(
                     keepRecordedRunField(
                       keepRecordedRunField(
-                        keepRecordedRunField(sql`excluded.payload_json`, "$.sharedForkRunIds"),
+                        keepRecordedRunField(
+                          keepRecordedRunField(
+                            sql`excluded.payload_json`,
+                            "$.sharedForkSummaryFailedIds",
+                          ),
+                          "$.sharedForkRunIds",
+                        ),
                         "$.delegatedCompletion",
                       ),
                       "$.restartCancelledBackgroundWork",

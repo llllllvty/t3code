@@ -245,6 +245,13 @@ export function fromRunner(
   });
 
   return {
+    generateSummary: (input) =>
+      run({
+        ...input,
+        operation: "generateSummary",
+        outputSchema: Schema.Struct({ summary: Schema.String }),
+        prompt: input.prompt + '\nReturn only a JSON object with a single "summary" string.',
+      }),
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

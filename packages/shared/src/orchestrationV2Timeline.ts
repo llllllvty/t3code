@@ -215,21 +215,35 @@ export function sharedForkBoundary(
 
 /** Only outstanding replies are reported. A later retry supersedes an earlier failure. */
 export function sharedForkSyncSummary(
-  runs: readonly Pick<OrchestrationV2Run, "ordinal" | "status" | "sharedForkRunIds">[],
+  runs: readonly Pick<
+    OrchestrationV2Run,
+    "ordinal" | "status" | "sharedForkRunIds" | "sharedForkSummaryFailedIds"
+  >[],
   pending: readonly { threadId: ThreadId; runId: RunId }[],
+  summaries?: { ready: ReadonlySet<RunId>; failed: ReadonlySet<RunId> },
 ) {
   const attempts = new Map<RunId, (typeof runs)[number]>();
   for (const run of runs) {
     if (run.status === "rolled_back") continue;
-    for (const id of run.sharedForkRunIds ?? []) {
+    for (const id of [...(run.sharedForkRunIds ?? []), ...(run.sharedForkSummaryFailedIds ?? [])]) {
       if ((attempts.get(id)?.ordinal ?? -1) < run.ordinal) attempts.set(id, run);
     }
   }
-  const peers = new Map<ThreadId, { threadId: ThreadId; pending: number; failed: boolean }>();
+  const peers = new Map<
+    ThreadId,
+    { threadId: ThreadId; pending: number; failed: boolean; summarizing?: boolean }
+  >();
   for (const { threadId, runId } of pending) {
     const row = peers.get(threadId) ?? { threadId, pending: 0, failed: false };
     row.pending++;
-    row.failed ||= attempts.get(runId)?.status === "failed";
+    const attempt = attempts.get(runId);
+    if (summaries && !summaries.ready.has(runId) && !summaries.failed.has(runId)) {
+      row.summarizing = true;
+    }
+    row.failed ||=
+      summaries?.failed.has(runId) ?? !!attempt?.sharedForkSummaryFailedIds?.includes(runId);
+    if (attempt?.status === "failed" && attempt.sharedForkRunIds?.includes(runId))
+      row.failed = true;
     peers.set(threadId, row);
   }
   return [...peers.values()];

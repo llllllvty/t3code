@@ -945,6 +945,7 @@ export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 export const OrchestrationV2Run = Schema.Struct({
   /** Peer responses included in this run's prompt, never copied into its user message. */
   sharedForkRunIds: Schema.optionalKey(Schema.Array(RunId)),
+  sharedForkSummaryFailedIds: Schema.optionalKey(Schema.Array(RunId)),
   id: RunId,
   threadId: ThreadId,
   ordinal: PositiveInt,
@@ -5250,7 +5251,12 @@ export const OrchestrationV2RpcSchemas = {
   getSharedForkSync: {
     input: Schema.Struct({ threadId: ThreadId }),
     output: Schema.Array(
-      Schema.Struct({ threadId: ThreadId, pending: PositiveInt, failed: Schema.Boolean }),
+      Schema.Struct({
+        threadId: ThreadId,
+        pending: PositiveInt,
+        failed: Schema.Boolean,
+        summarizing: Schema.optionalKey(Schema.Boolean),
+      }),
     ),
   },
   getThreadFamily: {

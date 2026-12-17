@@ -42,6 +42,7 @@ export class TextGeneration extends Context.Service<TextGeneration, ProviderText
 ) {}
 
 type TextGenerationOp =
+  | "generateSummary"
   | "generateCommitMessage"
   | "generatePrContent"
   | "generateBranchName"
@@ -116,6 +117,12 @@ export const make = Effect.gen(function* () {
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
     if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
+      // A summary may contain other conversations. Only the explicitly chosen instance may see it.
+      if (operation === "generateSummary")
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Selected summary model unavailable.",
+        });
       const settings = yield* serverSettings.getSettings.pipe(
         Effect.mapError(
           (cause) =>
@@ -174,6 +181,21 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    generateSummary: Effect.fn("TextGeneration.generateSummary")((input) =>
+      generate(
+        "generateSummary",
+        input.modelSelection,
+        null,
+        (service) =>
+          service.generateSummary?.(input) ??
+          Effect.fail(
+            new TextGenerationError({
+              operation: "generateSummary",
+              detail: "This provider cannot generate summaries.",
+            }),
+          ),
+      ),
+    ),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

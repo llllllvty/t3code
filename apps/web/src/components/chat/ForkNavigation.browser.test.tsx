@@ -89,11 +89,19 @@ it("shows just the shared status until clicked and collapses on a thread switch"
   await using screen = await render(view("original"));
   const status = screen.getByText("Shared Fork · 1 linked chat");
   const hint = screen.getByText(
-    "New replies are marked synced after your next regular message completes successfully.",
+    "Ready replies are included with your next regular message and marked synced when it succeeds.",
   );
   await expect.element(status).toBeVisible();
   await expect.element(screen.getByText("Synced")).toBeVisible();
   const surface = status.element().closest("details")!;
+  const fade = getComputedStyle(surface, "::before");
+  expect(fade.backgroundImage).toContain("linear-gradient");
+  expect(parseFloat(fade.height)).toBeGreaterThan(16);
+  const centers = Array.from(surface.querySelector("summary")!.children, (element) => {
+    const rect = element.getBoundingClientRect();
+    return rect.y + rect.height / 2;
+  });
+  expect(Math.max(...centers) - Math.min(...centers)).toBeLessThan(1);
   expect(getComputedStyle(surface).backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
   await expect.element(hint).not.toBeVisible();
   await status.click();
@@ -114,13 +122,20 @@ it("distinguishes incoming sync from task completion and loading", async () => {
   ];
   const badge = (peerId: ThreadId) => <ForkSyncBadge data={data} error={null} peerId={peerId} />;
   await using screen = await render(badge(first));
-  expect(screen.container.textContent).toBe("Pending");
+  expect(screen.container.textContent).toBe("Ready");
+  await screen.rerender(
+    <ForkSyncBadge
+      data={[{ threadId: first, pending: 1, failed: false, summarizing: true }]}
+      error={null}
+    />,
+  );
+  expect(screen.container.textContent).toBe("Summarizing");
   await screen.rerender(badge(second));
-  expect(screen.container.textContent).toBe("Sync failed");
+  expect(screen.container.textContent).toBe("Failed");
   await screen.rerender(badge(ThreadId.make("third")));
   expect(screen.container.textContent).toBe("Synced");
   await screen.rerender(<ForkSyncBadge data={null} error={null} />);
   expect(screen.container.textContent).toBe("Checking…");
   await screen.rerender(<ForkSyncBadge data={[]} error="unavailable" />);
-  expect(screen.container.textContent).toBe("Sync failed");
+  expect(screen.container.textContent).toBe("Failed");
 });

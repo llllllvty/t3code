@@ -1,3 +1,4 @@
+import { SharedForkModel } from "../chat/SharedForkModel";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -2300,6 +2301,15 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="text-generation" title={gt`Text generation`}>
+        {environmentId && !isProjectScope && (
+          <SettingsRow
+            serverScoped
+            settingKeys={["sharedForkSummaryModel"]}
+            title={gt`Shared fork summary model`}
+            description={gt`Applies to shared forks on this machine. Summaries use quota. The selected model receives outstanding and new completed questions and final replies in the background. Full text skips summarization.`}
+            control={<SharedForkModel environmentId={environmentId} />}
+          />
+        )}
         <SettingsRow
           serverScoped
           settingKeys={["textGenerationModelSelection"]}

@@ -308,4 +308,20 @@ it("scopes failed delivery to outstanding replies and clears it on retry", () =>
     sharedForkSyncSummary([{ ...failed, status: "rolled_back" }], outstanding)[0]?.failed,
   ).toBe(false);
   expect(sharedForkSyncSummary([failed], [])).toEqual([]);
+  const skipped = { ordinal: 3, status: "completed" as const, sharedForkSummaryFailedIds: [runId] };
+  expect(sharedForkSyncSummary([skipped], outstanding)[0]?.failed).toBe(true);
+  expect(
+    sharedForkSyncSummary([skipped], outstanding, { ready: new Set([runId]), failed: new Set() }),
+  ).toEqual([
+    { threadId: first, pending: 1, failed: false },
+    { threadId: second, pending: 1, failed: false, summarizing: true },
+  ]);
+  expect(
+    sharedForkSyncSummary([], outstanding, { ready: new Set(), failed: new Set([runId]) })[0]
+      ?.failed,
+  ).toBe(true);
+  expect(
+    sharedForkSyncSummary([skipped, { ...failed, ordinal: 4, status: "running" }], outstanding)[0]
+      ?.failed,
+  ).toBe(false);
 });

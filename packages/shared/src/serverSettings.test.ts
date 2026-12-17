@@ -804,3 +804,23 @@ describe("resolveReviewGuideModelSelection", () => {
     ).toBe(openCode);
   });
 });
+
+it("removes just the requested group override and restores the global default", () => {
+  const model = createModelSelection(ProviderInstanceId.make("codex"), "gpt-5");
+  const custom = applyServerSettingsPatch(
+    DEFAULT_SERVER_SETTINGS,
+    decodeServerSettingsPatch({
+      sharedForkSummaryModel: model,
+      sharedForkSummaryOverrides: { first: "original", second: model },
+    }),
+  );
+  const next = applyServerSettingsPatch(
+    custom,
+    decodeServerSettingsPatch({ sharedForkSummaryOverrides: { first: null } }),
+  );
+  expect(next.sharedForkSummaryOverrides).toEqual({ second: model });
+  expect(next.sharedForkSummaryModel).toEqual(model);
+  expect(
+    applyServerSettingsPatch(next, { sharedForkSummaryModel: null }).sharedForkSummaryModel,
+  ).toBeNull();
+});

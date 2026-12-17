@@ -442,6 +442,8 @@ export function applyServerSettingsPatch(
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
     projectAutoPullOverrides: _legacyAutoPull,
     projectScriptOverrides: _legacyScripts,
+    sharedForkSummaryModel,
+    sharedForkSummaryOverrides,
     ...patchForMerge
   } = patch;
   const currentBackgroundActivity = normalizeServerBackgroundActivitySettings(current);
@@ -533,8 +535,20 @@ export function applyServerSettingsPatch(
   }
   const next = deepMerge(current, patchForMerge);
   const disabled = next.disabledAgentMcpServers;
+  const overrides = { ...current.sharedForkSummaryOverrides };
+  for (const [group, value] of Object.entries(sharedForkSummaryOverrides ?? {})) {
+    if (value === null) delete overrides[group];
+    else overrides[group] = value;
+  }
   const nextWithReplacementsBase = {
     ...next,
+    sharedForkSummaryModel:
+      sharedForkSummaryModel === undefined
+        ? current.sharedForkSummaryModel
+        : sharedForkSummaryModel,
+    sharedForkSummaryOverrides: sharedForkSummaryOverrides
+      ? overrides
+      : current.sharedForkSummaryOverrides,
     disabledAgentMcpServers:
       !setAgentMcpServerOff ||
       disabled.includes(setAgentMcpServerOff.name) === setAgentMcpServerOff.off

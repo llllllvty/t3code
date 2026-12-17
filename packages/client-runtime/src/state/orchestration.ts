@@ -86,6 +86,8 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
   return {
     sharedForkSync: createEnvironmentQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:shared-fork-sync",
+      refreshIntervalMs: 2500,
+      isFinal: (rows) => !rows.some((row) => row.summarizing),
       idleTtlMs: 0,
       staleTimeMs: 0,
       execute: ({ threadId }: { threadId: ThreadId; revision: string }) =>
