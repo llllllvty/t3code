@@ -1982,6 +1982,16 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    skillList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:skill-list",
+      tag: WS_METHODS.serverSkills,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    skills: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills",
+      tag: WS_METHODS.serverSkills,
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

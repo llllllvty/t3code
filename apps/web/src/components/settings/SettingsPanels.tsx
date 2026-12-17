@@ -1,3 +1,4 @@
+import { SkillCenterButton } from "../SkillCenter";
 import { SharedForkModel } from "../chat/SharedForkModel";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -2300,6 +2301,16 @@ export function ThreadsSettingsPanel() {
         </SettingsSection>
       ) : null}
 
+      {environmentId && !isProjectScope && (
+        <SettingsSection id="skills" title={gt`Skills`}>
+          <SettingsRow
+            serverScoped
+            title={gt`T3 skills`}
+            description={gt`Manage global and project skills on this machine. Use /t3-skills or /t3-learn in chat.`}
+            control={<SkillCenterButton environmentId={environmentId} />}
+          />
+        </SettingsSection>
+      )}
       <SettingsSection id="text-generation" title={gt`Text generation`}>
         {environmentId && !isProjectScope && (
           <SettingsRow

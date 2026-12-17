@@ -1,3 +1,4 @@
+import { ModelSelection } from "./modelSelection.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -655,6 +656,7 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  serverSkills: "server.skills",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1152,6 +1154,42 @@ const WsPeerLinksPairLinkRpc = Rpc.make(WS_METHODS.peerLinksPairLink, {
 const WsPeerLinksAnswerRequestRpc = Rpc.make(WS_METHODS.peerLinksAnswerRequest, {
   payload: PeerLinkRequestAnswerInput,
   error: Schema.Union([PeerLinkRequestError, EnvironmentAuthorizationError]),
+});
+
+export const T3Skill = Schema.Struct({
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(80)),
+  description: Schema.String.check(Schema.isMaxLength(300)),
+  instructions: TrimmedNonEmptyString.check(Schema.isMaxLength(32000)),
+  projectId: Schema.NullOr(ProjectId),
+  enabled: Schema.Boolean,
+});
+export type T3Skill = typeof T3Skill.Type;
+export class T3SkillError extends Schema.TaggedError<T3SkillError>()("T3SkillError", {
+  message: Schema.String,
+}) {}
+export const T3SkillRequest = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("list") }),
+  Schema.Struct({
+    action: Schema.Literal("save"),
+    previous: Schema.NullOr(T3Skill),
+    skill: T3Skill,
+  }),
+  Schema.Struct({ action: Schema.Literal("remove"), previous: T3Skill }),
+  Schema.Struct({
+    action: Schema.Literal("learn"),
+    modelSelection: ModelSelection,
+    source: TrimmedNonEmptyString.check(Schema.isMaxLength(24000)),
+    projectId: Schema.NullOr(ProjectId),
+  }),
+]);
+export type T3SkillRequest = typeof T3SkillRequest.Type;
+const WsServerSkillsRpc = Rpc.make(WS_METHODS.serverSkills, {
+  payload: T3SkillRequest,
+  success: Schema.Struct({
+    skills: Schema.Array(T3Skill),
+    draft: Schema.optionalKey(Schema.String),
+  }),
+  error: Schema.Union([T3SkillError, EnvironmentAuthorizationError]),
 });
 
 // No in-tree caller; installed Swift TestFlight builds still request it.
@@ -2761,6 +2799,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerRunStorageCleanupRpc,
   WsServerGetStorageCleanupReportRpc,
   WsServerGetDatabaseStorageRpc,
+  WsServerSkillsRpc,
   WsServerGetSettingsRpc,
   WsServerReclaimDatabaseSpaceRpc,
   WsServerUpdateSettingsRpc,

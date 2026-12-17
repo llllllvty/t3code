@@ -1,3 +1,4 @@
+import { SkillCenter } from "../SkillCenter";
 import { copySnapshot } from "./copySnapshot";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { recordingFile } from "../files/voiceWaveform";
@@ -56,6 +57,7 @@ import {
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   clampManagedRuntimeMode,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1195,6 +1197,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
         : undefined))
     : undefined;
+  const [skillView, setSkillView] = useState<"library" | "learn" | null>(null);
+  const canManageSkills = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   // One object per open, so a late close from an earlier wizard cannot clear a newer one.
   const [addProviderRequest, setAddProviderRequest] = useState<{
@@ -1466,7 +1470,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     slashCommandAtPromptStart,
     selectedProvider,
     selectedProviderSkills,
-    selectedProviderSlashCommands,
+    selectedProviderSlashCommands: canManageSkills
+      ? [
+          { name: "t3-skills", description: gt`Browse, insert or manage T3 skills` },
+          { name: "t3-learn", description: gt`Draft a T3 skill from recent conversation` },
+          ...selectedProviderSlashCommands.filter(
+            (command) => command.name !== "t3-skills" && command.name !== "t3-learn",
+          ),
+        ]
+      : selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
     workspaceSkillsScanning,
     questionAttachmentTarget,
@@ -2548,6 +2560,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return;
     }
     if (item.type === "provider-slash-command") {
+      if (
+        canManageSkills &&
+        (item.command.name === "t3-skills" || item.command.name === "t3-learn")
+      ) {
+        if (
+          applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
+            expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
+            focusEditorAfterReplace: false,
+          })
+        ) {
+          setComposerHighlightedItemId(null);
+          setSkillView(item.command.name === "t3-learn" ? "learn" : "library");
+        }
+        return;
+      }
       if (item.command.name === USAGE_LIMITS_COMMAND.name && onUsageLimitsCommand) {
         const applied = applyPromptReplacement(trigger.rangeStart, trigger.rangeEnd, "", {
           expectedText: snapshot.value.slice(trigger.rangeStart, trigger.rangeEnd),
@@ -2737,6 +2764,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly ctrlEnter?: boolean;
     },
   ) => {
+    const localCommand = promptRef.current.trim();
+    if (
+      canManageSkills &&
+      !activePendingUserInput &&
+      (localCommand === "/t3-skills" || localCommand === "/t3-learn")
+    ) {
+      event?.preventDefault();
+      if (
+        applyPromptReplacement(0, promptRef.current.length, "", { focusEditorAfterReplace: false })
+      )
+        setSkillView(localCommand === "/t3-learn" ? "learn" : "library");
+      return false;
+    }
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -5041,6 +5081,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           </div>
         </div>
       </div>
+      {skillView && (
+        <SkillCenter
+          key={environmentId + ":" + activeThreadId}
+          environmentId={environmentId}
+          projectId={activeProjectId}
+          threadId={activeThreadId ?? null}
+          initial={skillView}
+          close={() => setSkillView(null)}
+          insert={(text) =>
+            applyPromptReplacement(
+              promptRef.current.length,
+              promptRef.current.length,
+              (promptRef.current ? "\n\n" : "") + text + "\n\n",
+            )
+          }
+        />
+      )}
     </form>
   );
   // Outside the form: React events bubble through portals into the composer's form handlers.
