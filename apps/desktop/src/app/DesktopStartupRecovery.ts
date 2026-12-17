@@ -32,6 +32,7 @@ export type StartupRecoveryOffer =
   | { readonly _tag: "Checking" }
   | { readonly _tag: "Update"; readonly version: string }
   | { readonly _tag: "Downloading"; readonly version: string; readonly percent: number | null }
+  | { readonly _tag: "Disabled" }
   | { readonly _tag: "Releases" }
   | { readonly _tag: "ManagedPolicy" };
 
@@ -50,6 +51,9 @@ export function resolveStartupRecoveryOffer(
   update: DesktopUpdateState,
   kind: BackendStartupFailure["kind"],
 ): StartupRecoveryOffer {
+  if (!update.enabled) {
+    return { _tag: kind === "managed-policy" ? "ManagedPolicy" : "Disabled" };
+  }
   if (
     update.status === "downloading" &&
     update.availableVersion !== null &&
@@ -68,7 +72,7 @@ export function resolveStartupRecoveryOffer(
   }
   // A newer release can know a key this one refuses; an older one or the releases page cannot help.
   if (kind === "managed-policy") return { _tag: "ManagedPolicy" };
-  if (update.enabled && (update.status === "idle" || update.status === "checking")) {
+  if (update.status === "idle" || update.status === "checking") {
     return { _tag: "Checking" };
   }
   return { _tag: "Releases" };
@@ -103,6 +107,8 @@ function describeOffer(offer: StartupRecoveryOffer): { text: string; action: str
               ),
         action: "",
       };
+    case "Disabled":
+      return { text: "Updates are disabled in this build.", action: "" };
     case "Releases":
       return {
         text: m(msg("Check the releases page for updates.")),

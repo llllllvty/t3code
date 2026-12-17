@@ -353,7 +353,7 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge ? (
+      {hasDesktopBridge && updateState?.status === "disabled" ? null : hasDesktopBridge ? (
         <SettingsRow
           {...setting("update-track")}
           description={

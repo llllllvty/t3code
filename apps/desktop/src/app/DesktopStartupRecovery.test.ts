@@ -28,6 +28,15 @@ const updateState = (patch: Partial<DesktopUpdateState>): DesktopUpdateState => 
   ...patch,
 });
 
+it("does not offer a cached installer or official releases when updates are disabled", () => {
+  expect(
+    resolveStartupRecoveryOffer(
+      updateState({ enabled: false, status: "disabled", downloadedVersion: "0.1.4" }),
+      "generic",
+    ),
+  ).toEqual({ _tag: "Disabled" });
+});
+
 it("does not offer a downgrade after a startup failure", () => {
   expect(
     resolveStartupRecoveryOffer(

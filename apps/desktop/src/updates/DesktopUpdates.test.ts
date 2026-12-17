@@ -888,6 +888,37 @@ describe("DesktopUpdates under a managed policy", () => {
     ...policy,
   });
 
+  it.effect("keeps the custom build off official update tracks even with a feed", () =>
+    Effect.gen(function* () {
+      const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+      const harness = makeHarness({
+        policy,
+        platform: "win32",
+        officialFeed: true,
+        env: { T3CODE_DESKTOP_MOCK_UPDATES: "false" },
+      });
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+          yield* TestClock.adjust("10 minutes");
+          assert.equal((yield* updates.getState).status, "disabled");
+          assert.isFalse((yield* updates.check("menu")).checked);
+          for (const channel of ["latest", "nightly"] as const) {
+            const error = yield* updates.setChannel(channel).pipe(Effect.flip);
+            assert.equal(error._tag, "DesktopUpdateChannelManagedError");
+          }
+          assert.isFalse((yield* updates.download).completed);
+          assert.isFalse((yield* updates.install).accepted);
+          assert.isFalse((yield* updates.installPrepared("1.2.5")).accepted);
+          assert.equal(harness.checkCount(), 0);
+          assert.equal(harness.downloadCount(), 0);
+          assert.equal(harness.listenerCount(), 0);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    }).pipe(Effect.provide(DesktopUpdatePolicy.layer)),
+  );
+
   it.effect("never checks when updates are off", () => {
     const harness = makeHarness({ policy: managed({ mode: "off" }) });
 
