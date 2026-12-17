@@ -57,6 +57,8 @@ export const copyMachinePath = Effect.fn("MachineFiles.copy")(function* (
     count = 0;
   for (let i = 0; i < plan.length; i++) {
     const { entry } = plan[i]!;
+    if (entry.kind === "unavailable")
+      return yield* new MachineFileError({ message: "Cannot access " + entry.path });
     if (entry.kind === "unsupported")
       return yield* new MachineFileError({
         message: "Links and special files cannot be copied: " + entry.name,

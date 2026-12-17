@@ -1,3 +1,6 @@
+import * as NodeChildProcessSpawner from "@effect/platform-node/NodeChildProcessSpawner";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import * as NodeOS from "node:os";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -22,6 +25,25 @@ export const makeMachineFile = Effect.gen(function* () {
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const random = yield* SecureRandom.SecureRandom;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const env = yield* HostProcess.Environment;
+  // Ask Windows for assigned letters without opening disconnected network drives.
+  const windowsDrives = spawner
+    .string(
+      ChildProcess.make(
+        windowsPowerShellPath(env),
+        ["-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetLogicalDrives()"],
+        { stdin: "ignore", stderr: "ignore", windowsHide: true },
+      ),
+    )
+    .pipe(
+      Effect.timeout("5 seconds"),
+      Effect.map((output) => output.split(/\r?\n/).filter((root) => /^[A-Z]:\\$/i.test(root))),
+      Effect.catch((error) =>
+        Effect.as(Effect.logWarning("Cannot list Windows drives", error), [] as string[]),
+      ),
+    );
+
   const absolute = (value: string) => {
     const p = value === "~" ? NodeOS.homedir() : value;
     return !path.isAbsolute(p) ||
@@ -67,10 +89,31 @@ export const makeMachineFile = Effect.gen(function* () {
         const names = item.kind === "directory" ? yield* fs.readDirectory(p) : [];
         if (names.length > 10000)
           return yield* fail("Directory exceeds 10,000 entries. Enter a more specific path.");
-        const entries = yield* Effect.forEach(names, (name) => entry(path.join(p, name)), {
-          concurrency: 24,
-        });
-        return { type: "listing", entry: item, parent: path.dirname(p), entries } as const;
+        const entries = yield* Effect.forEach(
+          names,
+          (name) => {
+            const child = path.join(p, name);
+            // Protected files and disappearing entries must not hide their siblings.
+            return entry(child).pipe(
+              Effect.orElseSucceed((): MachineEntry => ({
+                name,
+                path: child,
+                kind: "unavailable",
+                size: 0,
+              })),
+            );
+          },
+          { concurrency: 24 },
+        );
+        const drives =
+          platform === "win32" && input.path === "~" ? yield* windowsDrives : undefined;
+        return {
+          type: "listing",
+          entry: item,
+          parent: path.dirname(p),
+          entries,
+          ...(drives && { drives }),
+        } as const;
       }
       if (item.kind !== "file") return yield* fail("Only regular files can be read.");
       if (input.op === "hash")
@@ -144,6 +187,6 @@ export const makeMachineFile = Effect.gen(function* () {
   const port: MachinePort = (input) =>
     execute(input).pipe(Effect.mapError((error) => fail(error.message)));
   return port;
-});
+}).pipe(Effect.provide(NodeChildProcessSpawner.layer));
 export const machineFile = (request: MachineFileRequest) =>
   makeMachineFile.pipe(Effect.flatMap((port) => port(request)));

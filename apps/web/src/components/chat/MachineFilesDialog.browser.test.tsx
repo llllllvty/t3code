@@ -70,3 +70,44 @@ it("browses two machines, previews text and uploads to the selected remote direc
   });
   expect(page.getByRole("button", { name: "readme.txt" }).elements()).toHaveLength(2);
 });
+
+it("switches drives on the selected machine and disables inaccessible entries", async () => {
+  const local = EnvironmentId.make("local"),
+    remote = EnvironmentId.make("remote");
+  const port = (id: EnvironmentId) => (input: MachineFileRequest) =>
+    Effect.sync((): MachineFileResult => {
+      if (input.op !== "inspect") throw Error("Unexpected operation");
+      const home = input.path === "~";
+      const path = home ? "C:\\Users\\tester" : input.path;
+      return {
+        type: "listing",
+        entry: { kind: "directory", path, name: path, size: 0 },
+        parent: home ? "C:\\Users" : path,
+        ...(home && { drives: ["C:\\", id === remote ? "F:\\" : "D:\\"] }),
+        entries: home
+          ? []
+          : [{ kind: "unavailable", name: "protected.sys", size: 0, path: path + "protected.sys" }],
+      };
+    });
+  await using _screen = await render(
+    <MachineFilesView
+      local={local}
+      remote={remote}
+      port={port}
+      machines={[
+        { id: local, label: "Local" },
+        { id: remote, label: "SSH" },
+      ]}
+      onClose={() => {}}
+    />,
+  );
+  const right = page.getByRole("combobox", { name: "Right drive" });
+  await right.selectOptions("F:\\");
+  await expect.element(page.getByRole("button", { name: "protected.sys" })).toBeDisabled();
+  await expect.element(page.getByText("Unavailable")).toBeVisible();
+  await expect
+    .element(page.getByRole("textbox", { name: "Directory path" }).last())
+    .toHaveValue("F:\\");
+  await expect.element(page.getByRole("combobox", { name: "Left drive" })).toHaveValue("C:\\");
+  await expect.element(right).toHaveValue("F:\\");
+});

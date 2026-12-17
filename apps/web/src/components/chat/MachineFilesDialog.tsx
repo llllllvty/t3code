@@ -20,6 +20,7 @@ type Pane = {
   id: EnvironmentId;
   path: string;
   parent: string;
+  drives?: readonly string[] | undefined;
   entries: readonly MachineEntry[];
   selection?: MachineEntry;
 };
@@ -90,6 +91,7 @@ export function MachineFilesView({
           id,
           path: list.entry.path,
           parent: list.parent,
+          drives: list.drives ?? (panes[i]?.id === id ? panes[i]?.drives : undefined),
           entries: list.entries.toSorted(
             (a, b) => a.kind.localeCompare(b.kind) || a.name.localeCompare(b.name),
           ),
@@ -251,11 +253,26 @@ export function MachineFilesView({
                       <button
                         type="button"
                         aria-label={gt`Parent directory`}
-                        disabled={!pane.parent || busy}
+                        disabled={!pane.parent || pane.parent === pane.path || busy}
                         onClick={() => open(pane.parent)}
                       >
                         <ArrowUp className="size-4" />
                       </button>
+                      {!!pane.drives?.length && (
+                        <select
+                          aria-label={i ? gt`Right drive` : gt`Left drive`}
+                          className="rounded border bg-background px-1 py-1 font-medium"
+                          disabled={busy}
+                          value={pane.path.slice(0, 3).toUpperCase()}
+                          onChange={(e) => open(e.target.value)}
+                        >
+                          {pane.drives.map((drive) => (
+                            <option key={drive} value={drive}>
+                              {drive.slice(0, 2)}
+                            </option>
+                          ))}
+                        </select>
+                      )}
                       <input
                         aria-label={gt`Directory path`}
                         name="path"
@@ -274,8 +291,10 @@ export function MachineFilesView({
                           type="button"
                           key={entry.path}
                           aria-label={entry.name}
-                          disabled={busy || entry.kind === "unsupported"}
-                          draggable={!busy}
+                          disabled={
+                            busy || entry.kind === "unsupported" || entry.kind === "unavailable"
+                          }
+                          draggable={!busy && (entry.kind === "file" || entry.kind === "directory")}
                           onDragStart={(e) => {
                             drag.current = { id: pane.id, path: entry.path };
                             e.dataTransfer.setData(dragType, "copy");
@@ -313,7 +332,9 @@ export function MachineFilesView({
                               ? size(entry.size)
                               : entry.kind === "unsupported"
                                 ? gt`Link`
-                                : ""}
+                                : entry.kind === "unavailable"
+                                  ? gt`Unavailable`
+                                  : ""}
                           </span>
                         </button>
                       ))}

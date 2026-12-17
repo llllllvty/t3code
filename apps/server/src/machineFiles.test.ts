@@ -79,3 +79,31 @@ it.effect(
       }
     }).pipe(Effect.scoped, Effect.provide(services)),
 );
+
+it.effect("keeps readable siblings visible but refuses to copy incomplete directories", () =>
+  Effect.gen(function* () {
+    const { fs, path, src, dst, port } = yield* fixture;
+    const hidden = path.join(src, "protected.sys");
+    yield* fs.writeFileString(hidden, "protected");
+    yield* fs.writeFileString(path.join(src, "note.txt"), "visible");
+    const restricted = yield* makeMachineFile.pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        lstat: (p) => fs.lstat(p === hidden ? p + ".missing" : p),
+      }),
+    );
+    const listing = yield* inspectPath(restricted, src);
+    expect(listing.entries).toContainEqual({
+      name: "protected.sys",
+      path: hidden,
+      size: 0,
+      kind: "unavailable",
+    });
+    expect(listing.entries.find((e) => e.name === "note.txt")?.kind).toBe("file");
+    expect((yield* Effect.flip(copyMachinePath(restricted, port, src, dst))).message).toContain(
+      hidden,
+    );
+    expect(yield* fs.readDirectory(dst)).toEqual([]);
+    expect((yield* Effect.flip(inspectPath(restricted, hidden))).message).toContain(".missing");
+  }).pipe(Effect.scoped, Effect.provide(services)),
+);

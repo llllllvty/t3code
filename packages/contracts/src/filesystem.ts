@@ -120,7 +120,7 @@ export type MachineFileRequest = typeof MachineFileRequest.Type;
 export const MachineEntry = Schema.Struct({
   name: Schema.String,
   path: filePath,
-  kind: Schema.Literals(["file", "directory", "unsupported"]),
+  kind: Schema.Literals(["file", "directory", "unsupported", "unavailable"]),
   size: NonNegativeInt,
 });
 export type MachineEntry = typeof MachineEntry.Type;
@@ -130,6 +130,7 @@ export const MachineFileResult = Schema.Union([
     entry: MachineEntry,
     parent: filePath,
     entries: Schema.Array(MachineEntry),
+    drives: Schema.optionalKey(Schema.Array(filePath)),
   }),
   Schema.Struct({ type: Schema.Literal("block"), data: Schema.String, bytes: NonNegativeInt }),
   Schema.Struct({ type: Schema.Literal("digest"), sha256: Schema.String }),
