@@ -470,6 +470,8 @@ it("gives each Windows notification for a thread its own tag and closes the prev
   expect(second!.tag).not.toBe(first!.tag);
   expect(first!.close).toHaveBeenCalled();
   expect(state.badge).toHaveBeenLastCalledWith(1);
+  first!.dispatchEvent(new Event("click"));
+  expect(state.navigate).not.toHaveBeenCalled();
   second!.dispatchEvent(new Event("click"));
   expect(state.navigate).toHaveBeenCalledWith({
     to: "/$environmentId/$threadId",
@@ -477,32 +479,80 @@ it("gives each Windows notification for a thread its own tag and closes the prev
   });
 });
 
-it("follows this tab's project filter without replaying suppressed alerts", async () => {
+it("keeps cross-project completions and their badge when switching filters without replay", async () => {
   await using app = await setup();
+  state.mode = "notifications-and-sound";
   app.start();
-  const completed = (turnId: string, completedAt: string) =>
-    shell({ latestTurn: { turnId, state: "completed", completedAt } });
-  const titles = () => TestNotification.sent.map(({ title }) => title);
-
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
-  state.shells.set("one", completed("turn", "2026-09-13T07:00:01.000Z"));
-  expect(titles()).toEqual([]);
-  expect(state.sound).not.toHaveBeenCalled();
-
-  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
-  expect(titles()).toEqual([]);
-
   state.shells.set(
     "one",
-    shell({ latestTurn: { turnId: "next", state: "running", completedAt: null } }),
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
   );
-  state.shells.set("one", completed("next", "2026-09-13T07:00:05.000Z"));
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-  expect(titles()).toEqual(["Thread completed"]);
-
+  const notification = TestNotification.sent[0]!;
+  expect(notification.title).toBe("Thread completed");
+  expect(notification.options.body).toBe("project · Test thread");
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
-  expect(TestNotification.sent[0]!.close).toHaveBeenCalled();
-  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(notification.close).not.toHaveBeenCalled();
+  expect(state.badge).toHaveBeenLastCalledWith(1);
+  expect(TestNotification.sent).toHaveLength(1);
+  expect(state.sound).toHaveBeenCalledTimes(1);
+  notification.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "one", threadId: "thread" },
+  });
+});
+
+it("keeps an actionable cross-project toast until the thread is opened", async () => {
+  await using app = await setup();
+  focused = true;
+  state.inApp = true;
+  state.toast.mockReturnValueOnce("completion");
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  app.start();
+  state.shells.set(
+    "one",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+  await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
+  const toast = state.toast.mock.calls[0]![0];
+  expect(toast).toMatchObject({
+    title: "Thread completed",
+    description: "project · Test thread",
+    timeout: 0,
+  });
+  expect(TestNotification.sent).toHaveLength(0);
+  expect(state.navigate).not.toHaveBeenCalled();
+  app.openThread("two", "thread");
+  expect(state.closeToast).not.toHaveBeenCalled();
+  expect(toast).not.toHaveProperty("actionProps");
+  toast.data.cardAction.onClick();
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "one", threadId: "thread" },
+  });
+  expect(state.closeToast).toHaveBeenCalledWith("completion");
+});
+
+it("still scopes approval requests to selected projects", async () => {
+  await using app = await setup();
+  useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
+  app.start();
+  state.shells.set("one", shell({ hasPendingApprovals: true }));
+  state.shells.set(
+    "two",
+    shell({
+      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+    }),
+  );
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  expect(TestNotification.sent.map((item) => item.title)).toEqual(["Thread completed"]);
 });
 
 it("notifies like the sidebar when the filtered project has not loaded", async () => {
@@ -538,6 +588,7 @@ it.each([true, false])("shows one completion for the open thread (focused: %s)",
       description: "Test thread",
     });
     expect(state.toast.mock.calls[0]?.[0]).not.toHaveProperty("actionProps");
+    expect(state.toast.mock.calls[0]?.[0]).not.toHaveProperty("data.cardAction");
     expect(TestNotification.sent).toHaveLength(0);
   } else {
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
@@ -576,4 +627,41 @@ it("announces a finished turn once while its background command remains stoppabl
     expect(TestNotification.sent.some((n) => n.title === "Approval needed")).toBe(true),
   );
   expect(TestNotification.sent).toHaveLength(2);
+});
+
+it("opens the clicked background thread even when focus comes first and a newer notification has the same thread ID on another machine", async () => {
+  await using app = await setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Win32");
+  app.openThread("two", "previous");
+  app.start();
+  const done = shell({
+    latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
+  });
+  state.shells.set("one", done);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
+  state.shells.set("two", done);
+  await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
+  expect(state.badge).toHaveBeenLastCalledWith(2);
+  const [first, second] = TestNotification.sent;
+  focused = true;
+  window.dispatchEvent(new Event("focus"));
+  expect(state.badge).toHaveBeenLastCalledWith(0);
+  expect(first!.close).not.toHaveBeenCalled();
+  const click = new Event("click", { cancelable: true });
+  first!.dispatchEvent(click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(state.navigate).toHaveBeenCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "one", threadId: "thread" },
+  });
+  expect(first!.close).toHaveBeenCalledTimes(1);
+  expect(second!.close).not.toHaveBeenCalled();
+  first!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenCalledTimes(1);
+  second!.dispatchEvent(new Event("click"));
+  expect(state.navigate).toHaveBeenLastCalledWith({
+    to: "/$environmentId/$threadId",
+    params: { environmentId: "two", threadId: "thread" },
+  });
+  expect(state.badge).toHaveBeenLastCalledWith(0);
 });

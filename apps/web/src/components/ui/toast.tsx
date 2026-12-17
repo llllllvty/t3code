@@ -42,6 +42,7 @@ export type ThreadToastData = {
   threadRef?: ScopedThreadRef | null;
   threadId?: ThreadId | null;
   leadingIcon?: ReactNode;
+  cardAction?: { label: string; onClick: () => void };
   tooltipStyle?: boolean;
   onClose?: (() => void) | undefined;
   dismissAfterVisibleMs?: number;
@@ -382,6 +383,14 @@ function ToastBodyContent({
 
   return (
     <>
+      {toastData?.cardAction && (
+        <button
+          type="button"
+          aria-label={toastData.cardAction.label}
+          onClick={toastData.cardAction.onClick}
+          className="absolute inset-0 z-10 cursor-pointer rounded-[inherit] hover:bg-foreground/5 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        />
+      )}
       <div
         className={cn(
           "flex min-h-0 min-w-0 flex-col gap-0.5",
