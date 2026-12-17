@@ -3,7 +3,6 @@ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
-  liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -18,7 +17,7 @@ import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
-import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
+import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
 import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
@@ -499,6 +498,48 @@ function CompactingLabel({ createdAt }: { createdAt: string | null }) {
   );
 }
 
+// Keep the newest lines in view as a provider appends to a long summary.
+// The full entry remains available in the expanded work group.
+function latestSummaryText(detail: string | undefined) {
+  const text = detail?.trim() ?? "";
+  const start = text.length - 480;
+  if (start <= 0) return text;
+  return "…" + text.slice(splitsSurrogatePair(text, start) ? start + 1 : start);
+}
+
+function LiveSummary({ text }: { text: string }) {
+  const ctx = use(TimelineRowCtx);
+  const gt = useGT();
+  return (
+    <WorkLogRow
+      icon={
+        <span className="flex size-4 items-center justify-center text-icon-muted">
+          <ToolActivityIconView
+            icon={undefined}
+            fallbackName="brain"
+            className="block size-4 shrink-0 stroke-2"
+            muted
+          />
+        </span>
+      }
+      label={
+        <span className="flex max-h-24 min-w-0 flex-col justify-end overflow-hidden leading-6 wrap-anywhere">
+          <span className="shrink-0">
+            <ChatMarkdown
+              inline
+              text={text}
+              cwd={ctx.markdownCwd}
+              parseRawHtml={false}
+              extensions={thoughtPreviewMarkdown(gt`Thought`)}
+            />
+          </span>
+        </span>
+      }
+      wrapLabel
+    />
+  );
+}
+
 export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "thinking" }> }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
@@ -513,13 +554,14 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
   const live = ctx.pendingApprovals.size === 0;
+  const summary = !row.expanded ? latestSummaryText(row.thought?.detail) : "";
   const activity = (
     <LiveActivityRow
       label={
         (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
         row.label ??
         liveAnswerPreview ??
-        gt`Thinking`
+        (row.groupId && live ? gt`Thinking · Last tool failed` : gt`Thinking`)
       }
       iconName="brain"
       iconNode={
@@ -540,12 +582,15 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
   return (
     <button
       type="button"
-      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer items-center rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+      className="group/live-work flex min-h-6 w-full max-w-full cursor-pointer flex-col items-start rounded-md text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       aria-expanded={row.expanded === true}
       onClick={() => ctx.onToggleWorkGroup(groupId, row.id)}
     >
-      {activity}
-      <WorkChevron expanded={row.expanded === true} />
+      {summary && <LiveSummary text={summary} />}
+      <div className="flex min-w-0 max-w-full items-center">
+        {activity}
+        <WorkChevron expanded={row.expanded === true} />
+      </div>
     </button>
   );
 }
@@ -699,10 +744,7 @@ export function LiveWorkEntryTimelineRow({
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
-  const thoughtLine =
-    row.thought && !row.expanded
-      ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
-      : "";
+  const thoughtLine = row.thought && !row.expanded ? latestSummaryText(row.thought.detail) : "";
   const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
 
   return (
@@ -720,32 +762,7 @@ export function LiveWorkEntryTimelineRow({
       aria-expanded={row.expanded}
       onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id)}
     >
-      {thoughtLine ? (
-        <WorkLogRow
-          icon={
-            <span className="flex size-4 items-center justify-center text-icon-muted">
-              <ToolActivityIconView
-                icon={undefined}
-                fallbackName="brain"
-                className="block size-4 shrink-0 stroke-2"
-                muted
-              />
-            </span>
-          }
-          label={
-            <span className="line-clamp-4">
-              <ChatMarkdown
-                inline
-                text={escapeAsterisksOutsideMath(thoughtLine)}
-                cwd={ctx.markdownCwd}
-                parseRawHtml={false}
-                extensions={thoughtPreviewMarkdown(gt`Thought`, "text")}
-              />
-            </span>
-          }
-          wrapLabel
-        />
-      ) : null}
+      {thoughtLine && <LiveSummary text={thoughtLine} />}
       <div className="flex min-w-0 max-w-full items-center">
         <LiveActivityRow
           label={

@@ -2893,3 +2893,71 @@ it("shows verbose provider summaries once in the main chat without opening tool 
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   }
 });
+
+it("keeps the latest provider summary visible after a failed tool in compact mode", async () => {
+  setup();
+  const runId = RunId.make("active");
+  const summary = "Checking the checkout. Comparing the two revisions.";
+  await using screen = await renderTimeline(
+    [
+      message("Review the files.", { runId }, "prompt"),
+      work("summary", {
+        runId,
+        label: "Thinking",
+        tone: "thinking",
+        itemType: "reasoning",
+        detail: summary,
+        toolLifecycleStatus: "completed",
+      }),
+      work("tool", {
+        runId,
+        label: "Ran git",
+        command: "git status",
+        requestKind: "command",
+        tone: "tool",
+        toolLifecycleStatus: "failed",
+      }),
+    ],
+    {
+      isWorking: true,
+      runningRunId: runId,
+      latestRun: { runId, status: "running", startedAt: CREATED_AT, completedAt: null },
+    },
+  );
+  await expect.element(page.getByText(summary, { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Thinking · Last tool failed").first()).toBeVisible();
+  expect(screen.text().split(summary)).toHaveLength(2);
+});
+
+it("shows the newest provider text beyond the first sentence of a long live summary", async () => {
+  setup();
+  const runId = RunId.make("active");
+  const props = baseProps();
+  const timeline = (detail: string) => (
+    <MessagesTimeline
+      {...props}
+      timelineEntries={[
+        message("Review the files.", { runId }, "prompt"),
+        work("summary", {
+          runId,
+          label: "Thinking",
+          tone: "thinking",
+          itemType: "reasoning",
+          detail,
+          toolLifecycleStatus: "inProgress",
+        }),
+      ]}
+      isWorking
+      runningRunId={runId}
+      latestRun={{ runId, status: "running", startedAt: CREATED_AT, completedAt: null }}
+    />
+  );
+  const first = "Checking the checkout.";
+  await using screen = await renderElement(timeline(first));
+  await expect.element(page.getByText(first)).toBeVisible();
+  await screen.rerender(
+    timeline(first + " Earlier update.".repeat(600) + " Comparing the latest revisions."),
+  );
+  await expect.element(page.getByText(/Comparing the latest revisions/).first()).toBeVisible();
+  expect(screen.text()).not.toContain(first);
+});

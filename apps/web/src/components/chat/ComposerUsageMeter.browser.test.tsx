@@ -1,9 +1,14 @@
 import {
   EnvironmentId,
+  NodeId,
+  ThreadId,
+  ProviderThreadId,
+  ProviderTurnId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 import { page } from "vite-plus/test/browser";
 import "~/index.css";
@@ -72,4 +77,71 @@ it("shows both Antigravity families and reset times behind one meter", async () 
   expect(page.getByText("Weekly limit").elements()).toHaveLength(2);
   expect(page.getByText("5h limit").elements()).toHaveLength(2);
   expect(document.querySelectorAll("time[datetime='" + resetsAt + "']")).toHaveLength(2);
+});
+
+it("opens performance details and separates provider totals from the last request", async () => {
+  const id = ProviderThreadId.make("active");
+  await using screen = await render(
+    <ComposerUsageMeter
+      environmentId={EnvironmentId.make("local")}
+      providerInstanceId={ProviderInstanceId.make("codex")}
+      model="gpt-5"
+      providers={[]}
+      sources={[]}
+      threadRef={null}
+      runId={null}
+      providerThreadId={id}
+      contextWindow={null}
+      turns={[
+        {
+          id: ProviderTurnId.make("turn"),
+          providerThreadId: id,
+          nodeId: NodeId.make("node"),
+          runAttemptId: null,
+          nativeTurnRef: null,
+          ordinal: 1,
+          status: "completed",
+          startedAt: DateTime.makeUnsafe(10000),
+          completedAt: DateTime.makeUnsafe(20000),
+          turnTokenUsage: {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 500,
+            cachedInputTokens: 400,
+            outputTokens: 250,
+            reasoningTokens: 120,
+          },
+          tokenUsage: { usedTokens: 33, outputTokens: 17, updatedAt: "2026-12-17T00:00:00Z" },
+        },
+      ]}
+    />,
+  );
+  await screen.getByRole("button", { name: "Context window and usage limits" }).click();
+  await expect.element(page.getByText("25 tokens/s")).toBeVisible();
+  await expect.element(page.getByText("120", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("130", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Turn tokens")).toBeVisible();
+  await expect.element(page.getByText("Last request tokens")).not.toBeInTheDocument();
+});
+
+it("opens the same usage popup from the waiting status without showing a fake zero rate", async () => {
+  const environmentId = EnvironmentId.make("local");
+  await using screen = await render(
+    <ComposerUsageMeter
+      environmentId={environmentId}
+      providerInstanceId={ProviderInstanceId.make("antigravity")}
+      model="gemini-4-neon"
+      providers={[]}
+      sources={[]}
+      threadRef={{ environmentId, threadId: ThreadId.make("waiting") }}
+      runId="running"
+      providerThreadId={null}
+      turns={[]}
+      contextWindow={null}
+    />,
+  );
+  expect(screen.container.textContent).not.toContain("tokens/s");
+  await screen.getByText(/^Waiting/).click();
+  await expect.element(page.getByText("Cache hit rate")).toBeVisible();
 });

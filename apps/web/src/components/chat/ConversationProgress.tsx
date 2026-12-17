@@ -1,6 +1,7 @@
 import { commandProgramName } from "@t3tools/client-runtime/work-log/command-label";
 import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
+import { AgentSpeed } from "./GenerationSpeed";
 import { T, msg, useGT, useMessages } from "gt-react";
 import { ChevronRightIcon, ArrowUpRightIcon, ServerIcon } from "lucide-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -174,6 +175,19 @@ function ProgressRow({
   return (
     <ProgressCard
       label={agent.driver === "codex" ? "Codex" : agent.driver}
+      speed={
+        status === "running" &&
+        threadRef &&
+        runId &&
+        run && (
+          <AgentSpeed
+            key={runId}
+            threadRef={threadRef}
+            runId={runId}
+            model={run.modelSelection.model}
+          />
+        )
+      }
       title={agent.title}
       machine={machine?.label ?? remote?.label ?? parent.environmentId}
       status={status}
@@ -190,6 +204,7 @@ function ProgressRow({
 export function ProgressCard({
   label,
   machine,
+  speed,
   title,
   status,
   verbose,
@@ -201,6 +216,7 @@ export function ProgressCard({
 }: {
   label: string;
   machine?: string;
+  speed?: ReactNode;
   title: string | null;
   status: Status;
   verbose: boolean;
@@ -263,6 +279,7 @@ export function ProgressCard({
             <span className="truncate">{machine}</span>
           </div>
         )}
+        {speed}
         {title && title !== label && (
           <p className="line-clamp-2 text-muted-foreground wrap-anywhere">{title}</p>
         )}

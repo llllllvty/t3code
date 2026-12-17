@@ -620,6 +620,7 @@ type MessagesTimelineRowContent =
       createdAt: string | null;
       /** Replaces "Thinking" while the run has done nothing since launching children that still run. */
       label?: string;
+      thought?: WorkLogEntry;
       groupId?: string;
       expanded?: boolean;
     }
@@ -2849,6 +2850,7 @@ export function deriveMessagesTimelineRows(
         createdAt: input.activeTurnStartedAt ?? null,
         groupId,
         expanded,
+        ...(latestThoughtEntry ? { thought: latestThoughtEntry.entry } : {}),
       });
       if (expanded) {
         nextRows.push(expandedWorkGroupRow(groupId, failedGroupAnchor.createdAt, groupedEntries));

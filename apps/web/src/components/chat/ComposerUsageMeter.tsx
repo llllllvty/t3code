@@ -1,4 +1,4 @@
-import { T, useGT, Var } from "gt-react";
+import { T, useGT } from "gt-react";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useAtomValue } from "@effect/atom-react";
@@ -10,14 +10,13 @@ import type {
 } from "@t3tools/contracts";
 import { antigravityWindowGroup, remainingPercent } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useState } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
-import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { environmentThreadDetails } from "../../state/threads";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
-import { cacheReading, outputRateSampler, runOutputTokens } from "./ComposerUsageMeter.logic";
+import { GenerationDetails, LiveSpeed, useLiveSpeed } from "./GenerationSpeed";
+import { cacheReading } from "./ComposerUsageMeter.logic";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { UsageAccessRow, type ThreadDetailsUsageInput } from "./ThreadDetailsUsage";
@@ -49,36 +48,6 @@ function Ring({ percent }: { percent: number | null }) {
         <circle cx="10" cy="10" r="8" pathLength="100" strokeDasharray={`${percent} 100`} />
       )}
     </svg>
-  );
-}
-
-function LiveSpeed({ threadRef, runId }: { threadRef: ScopedThreadRef; runId: string }) {
-  const gt = useGT();
-  const [rate, setRate] = useState(0);
-  const readTokens = useEffectEvent(() =>
-    runOutputTokens(
-      appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(threadRef)),
-      runId,
-    ),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sample the live output on a timer and release it when this run unmounts
-  useEffect(() => {
-    const sample = outputRateSampler();
-    sample(performance.now(), readTokens());
-    const timer = window.setInterval(() => {
-      setRate(sample(performance.now(), readTokens()));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-  return (
-    <SharedTooltipTrigger
-      render={<span className="whitespace-nowrap text-2xs tabular-nums text-muted-foreground" />}
-      label={gt`Estimated model output over the last 5 seconds. Tool output is excluded.`}
-    >
-      <T>
-        ≈<Var>{rate}</Var> tokens/s
-      </T>
-    </SharedTooltipTrigger>
   );
 }
 
@@ -210,7 +179,7 @@ function Quotas({ environmentId, providerInstanceId, model, providers, sources }
   );
 }
 
-function UsageDetails(props: Props) {
+function UsageDetails(props: Props & { reading: ReturnType<typeof useLiveSpeed> }) {
   const gt = useGT();
   const usage = props.contextWindow;
   const format = (value: number) => formatContextWindowTokens(value, "en-US");
@@ -273,12 +242,14 @@ function UsageDetails(props: Props) {
           </div>
         )}
       </div>
+      <GenerationDetails {...props} />
       <Quotas {...props} />
     </div>
   );
 }
 
 export function ComposerUsageMeter(props: Props) {
+  const reading = useLiveSpeed(props);
   const gt = useGT();
   const percent = props.contextWindow?.usedPercentage ?? null;
   const label =
@@ -287,11 +258,17 @@ export function ComposerUsageMeter(props: Props) {
       : gt`Context: ${{ percent: Math.round(percent) }}% used`;
   return (
     <div className="flex shrink-0 items-center gap-1">
-      {props.runId && props.threadRef && (
-        <LiveSpeed key={props.runId} runId={props.runId} threadRef={props.threadRef} />
-      )}
       <Popover>
-        <PopoverTrigger render={<Button size="icon-sm" variant="ghost" aria-label={label} />}>
+        <PopoverTrigger
+          render={
+            <Button
+              size={props.runId && props.threadRef ? "sm" : "icon-sm"}
+              variant="ghost"
+              aria-label={label}
+            />
+          }
+        >
+          {props.runId && props.threadRef && <LiveSpeed reading={reading} />}
           <span
             className={
               percent === null
@@ -306,8 +283,13 @@ export function ComposerUsageMeter(props: Props) {
             <Ring percent={percent} />
           </span>
         </PopoverTrigger>
-        <PopoverPopup side="top" align="end" width="md" className="max-w-[calc(100vw-1.5rem)]">
-          <UsageDetails {...props} />
+        <PopoverPopup
+          side="top"
+          align="end"
+          width="md"
+          className="max-h-[min(80vh,42rem)] max-w-[calc(100vw-1.5rem)] overflow-y-auto"
+        >
+          <UsageDetails {...props} reading={reading} />
         </PopoverPopup>
       </Popover>
     </div>
