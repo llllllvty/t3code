@@ -21,6 +21,10 @@ import {
 import { fetchRemoteEnvironmentDescriptor } from "@t3tools/client-runtime/environment";
 import { SshRoute, sshRouteFile } from "@t3tools/shared/sshRoute";
 import * as SshTunnel from "@t3tools/ssh/tunnel";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
+import { create as createTar } from "tar";
+import * as Stream from "effect/Stream";
 import * as Context from "effect/Context";
 import type * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -86,6 +90,43 @@ export interface DesktopSshEnvironmentLayerOptions {
   readonly resolveLauncherId?: Effect.Effect<string | null>;
 }
 
+// Electron exposes both packed JS and unpacked native files through the same ASAR root.
+const prepareWindowsBundle = Effect.fn("desktop.ssh.prepareWindowsBundle")(
+  function* (serverRoot: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ssh-" });
+    const file = path.join(dir, "server.tar.gz");
+    yield* Effect.tryPromise({
+      try: () =>
+        createTar({ cwd: serverRoot, file, gzip: { level: 1 }, strict: true }, [
+          "apps/server/dist",
+          "node_modules",
+          "package.json",
+        ]),
+      catch: (cause) =>
+        new SshLaunchError({
+          message: "Could not package the Windows SSH server.",
+          stdout: "",
+          cause,
+        }),
+    });
+    const hash = sha256.create();
+    const stream = fs.stream(file, { chunkSize: 256 * 1024 });
+    yield* Stream.runForEach(stream, (chunk) =>
+      Effect.sync(() => {
+        hash.update(chunk);
+      }),
+    );
+    return { sha256: bytesToHex(hash.digest()), stream };
+  },
+  Effect.mapError((cause) =>
+    cause._tag === "SshLaunchError"
+      ? cause
+      : new SshLaunchError({ message: cause.message, stdout: "", cause }),
+  ),
+);
+
 export const resolveDesktopSshCliRunner = (
   environment: DesktopEnvironment.DesktopEnvironment["Service"],
   env: NodeJS.ProcessEnv,
@@ -100,6 +141,11 @@ export const resolveDesktopSshCliRunner = (
   const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
   return {
     archiveVersion: environment.appVersion,
+    ...(environment.isPackaged &&
+    environment.platform === "win32" &&
+    environment.processArch === "x64"
+      ? { windowsBundle: prepareWindowsBundle(environment.serverRoot) }
+      : {}),
     ...(releaseBaseUrl === undefined ? {} : { releaseBaseUrl }),
   };
 };

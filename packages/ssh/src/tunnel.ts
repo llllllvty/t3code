@@ -31,6 +31,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
+import { windowsInstallCommand, windowsUpgradeScript } from "./windowsRuntime.ts";
 import * as SshAuth from "./auth.ts";
 import {
   baseSshArgs,
@@ -114,6 +115,11 @@ export interface RemoteT3RunnerOptions {
   readonly nodeScriptPath?: string | null;
   readonly nodeEngineRange?: string | null;
   readonly archiveVersion?: string | null;
+  readonly windowsBundle?: Effect.Effect<
+    { readonly sha256: string; readonly stream: ReturnType<FileSystem.FileSystem["stream"]> },
+    SshLaunchError,
+    FileSystem.FileSystem | Path.Path | Scope.Scope
+  >;
   readonly releaseBaseUrl?: string | null;
 }
 
@@ -518,6 +524,10 @@ case "$(uname -s)" in
   MSYS*|MINGW*)
     T3_WINDOWS_CLI="$HOME/.t3/runtime/ssh-win-$T3_ARCHIVE_VERSION/apps/server/dist/bin.mjs"
     if [ ! -f "$T3_WINDOWS_CLI" ]; then
+      if [ "@@T3_WINDOWS_UPLOAD@@" = "1" ] && [ "$(node -p process.arch)" = "x64" ]; then
+        echo T3_WINDOWS_BUNDLE_REQUIRED >&2
+        exit 42
+      fi
       echo "Windows SSH requires t3 v$T3_ARCHIVE_VERSION on PATH or a server bundle at $T3_WINDOWS_CLI." >&2
       exit 1
     fi
@@ -722,6 +732,7 @@ fi
 # PID, while the shell's ownership and stop checks use MSYS PIDs.
 case "$(uname -s)" in
   MSYS*|MINGW*)
+    @@T3_WINDOWS_UPGRADE@@
     if RUNTIME="$("$RUNNER_NEXT" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE")"; then
       set -- $RUNTIME
       printf '{"remotePort":%s,"remoteHost":"%s","serverKind":"external"}\\n' "$2" "$3"
@@ -1231,6 +1242,11 @@ PAIRING_BASE_DIR="$DEFAULT_SERVER_HOME"
 `;
 
 const REMOTE_STOP_SCRIPT = `set -eu
+# MSYS process IDs are not native Node PIDs. Leave the managed server and its
+# ownership record for the next launch, which checks work before upgrading.
+case "$(uname -s)" in
+  MSYS*|MINGW*) echo '{"stopped":false}'; exit 0 ;;
+esac
 STATE_DIR="$HOME/.t3/ssh-launch/@@T3_STATE_KEY@@"
 PID_FILE="$STATE_DIR/pid"
 PORT_FILE="$STATE_DIR/port"
@@ -1311,6 +1327,7 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
+      T3_WINDOWS_UPLOAD: input?.windowsBundle ? "1" : "0",
       T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
@@ -1337,6 +1354,10 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     T3_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
     T3_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
+    T3_WINDOWS_UPGRADE:
+      input?.windowsBundle && !isNodeScriptRunner(input)
+        ? windowsUpgradeScript(input.archiveVersion?.trim() ?? "")
+        : "",
     T3_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
     T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
@@ -1421,7 +1442,7 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       ...sshRunnerLogFields(runner),
       stateKey,
     });
-    const result = yield* runSshCommand(target, {
+    const launch = runSshCommand(target, {
       remoteCommandArgs: ["sh", "-s", "--", ...launchArgs],
       stdin: buildRemoteLoginScript(buildRemoteLaunchScript(runner)),
       timeoutMs: isNodeScriptRunner(runner)
@@ -1431,6 +1452,32 @@ export const launchOrReuseRemoteServer = Effect.fn("ssh/tunnel.launchOrReuseRemo
       ...(input?.batchMode === undefined ? {} : { batchMode: input.batchMode }),
       ...(input?.interactiveAuth === undefined ? {} : { interactiveAuth: input.interactiveAuth }),
     });
+    const bundle = runner?.windowsBundle;
+    const version = runner?.archiveVersion?.trim();
+    const result = yield* launch.pipe(
+      Effect.catchIf(
+        (error) =>
+          error._tag === "SshCommandError" &&
+          error.exitCode === 42 &&
+          error.stderr.trim().endsWith("T3_WINDOWS_BUNDLE_REQUIRED"),
+        (error) =>
+          Effect.gen(function* () {
+            if (!bundle || !version || !EXACT_ARCHIVE_VERSION.test(version)) return yield* error;
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const { sha256, stream } = yield* bundle;
+                yield* runSshCommand(target, {
+                  ...input,
+                  remoteCommandArgs: windowsInstallCommand(version, sha256),
+                  stdin: stream,
+                  timeoutMs: REMOTE_ARCHIVE_LAUNCH_TIMEOUT_MS,
+                });
+              }),
+            );
+            return yield* launch;
+          }),
+      ),
+    );
     if (!getLastNonEmptyOutputLine(result.stdout)) {
       return yield* new SshLaunchError({
         message: "SSH launch did not return a remote port.",

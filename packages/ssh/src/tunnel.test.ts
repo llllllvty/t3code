@@ -200,6 +200,67 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  it("defers a Windows upgrade for running work and only retires an idle older server", () => {
+    const launch = SshTunnel.buildRemoteLaunchScript({
+      archiveVersion: "0.1.18",
+      windowsBundle: Effect.die("not needed to inspect the launch script"),
+    });
+    const guard = /<<'T3_UPGRADE'\n([\s\S]*?)\nT3_UPGRADE\n/u.exec(launch)?.[1];
+    assert.isDefined(guard);
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-windows-upgrade-"));
+    try {
+      const file = NodePath.join(root, "server-runtime.json");
+      NodeFS.writeFileSync(
+        file,
+        JSON.stringify({ pid: 123, host: "127.0.0.1", port: 3773, serverVersion: "0.1.17" }),
+      );
+      // Use SQLite for the actual busy queries. Stub only the Windows process boundary.
+      const setup = String.raw`
+const testHome = require('node:os').homedir().replaceAll('\\', '/') + '/.t3';
+require('node:child_process').execFileSync = () =>
+  '"C:/Program Files/nodejs/node.exe" ' + testHome +
+  '/runtime/ssh-win-0.1.17/apps/server/dist/bin.mjs serve --host 127.0.0.1 --port 3773 --no-browser --base-dir ' + testHome;
+process.kill = (pid) => console.log('retired', pid);
+const testDb = new (require('node:sqlite').DatabaseSync)('statev2.sqlite');
+testDb.exec('CREATE TABLE IF NOT EXISTS orchestration_v2_projection_runs(status TEXT); CREATE TABLE IF NOT EXISTS orchestration_v2_projection_provider_threads(payload_json TEXT); DELETE FROM orchestration_v2_projection_runs; DELETE FROM orchestration_v2_projection_provider_threads');
+testDb.prepare('INSERT INTO orchestration_v2_projection_runs VALUES (?)').run(process.argv[5]);
+testDb.prepare('INSERT INTO orchestration_v2_projection_provider_threads VALUES (?)').run(process.argv[6]);
+testDb.close();
+`;
+      const check = (status: string, background: boolean, version = "0.1.18") =>
+        NodeChildProcess.spawnSync(
+          process.execPath,
+          [
+            "--no-warnings",
+            "-",
+            file,
+            "123",
+            version,
+            status,
+            JSON.stringify({ pendingBackgroundTasks: background ? [{}] : [] }),
+          ],
+          {
+            cwd: root,
+            encoding: "utf8",
+            input: setup + guard,
+          },
+        );
+      for (const busy of [check("running", false), check("completed", true)]) {
+        assert.notEqual(busy.status, 0);
+        assert.include(busy.stderr, "SSH update deferred");
+        assert.equal(busy.stdout, "");
+      }
+      const older = check("completed", false, "0.1.16");
+      assert.equal(older.status, 0, older.stderr);
+      assert.equal(older.stdout, "");
+      const idle = check("completed", false);
+      assert.equal(idle.status, 0, idle.stderr);
+      assert.equal(idle.stdout.trim(), "retired 123");
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it("retries when a readiness reply is cut off mid-body", async () => {
     const launch = SshTunnel.buildRemoteLaunchScript({ nodeScriptPath: "/fake/server.ts" });
     const waitReady = /node - "\$REMOTE_PORT"[^\n]*<<'NODE'\n([\s\S]*?)\nNODE\n/.exec(launch)?.[1];
@@ -255,6 +316,33 @@ describe("ssh tunnel scripts", () => {
         );
         assert.include(result.serveScript ?? "", "serve --host 127.0.0.1 --port 3774 --no-browser");
       }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.effect("uploads once on a missing Windows bundle and retries the original launch", () =>
+    Effect.gen(function* () {
+      const target = { alias: "winbox", hostname: "winbox", username: null, port: null };
+      const commands: (readonly string[])[] = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          commands.push(commandArgs(command));
+          if (commands.length === 1)
+            return ChildProcessSpawner.makeHandle({
+              ...makeSuccessfulProcess(""),
+              stderr: Stream.make(new TextEncoder().encode("T3_WINDOWS_BUNDLE_REQUIRED\n")),
+              exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(42)),
+            });
+          return makeSuccessfulProcess(commands.length === 2 ? "" : '{"remotePort":3774}');
+        }),
+      );
+      const result = yield* SshTunnel.launchOrReuseRemoteServer(target, undefined, {
+        archiveVersion: "0.1.18",
+        windowsBundle: Effect.succeed({ sha256: "a".repeat(64), stream: Stream.empty }),
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.equal(result.remotePort, 3774);
+      assert.lengthOf(commands, 3);
+      assert.deepEqual(commands[0], commands[2]);
+      assert.deepEqual(commands[1]?.slice(-2), ["0.1.18", "a".repeat(64)]);
+    }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect("accepts launch JSON after remote shell startup noise", () => {

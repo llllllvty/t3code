@@ -37,7 +37,7 @@ export interface SshCommandResult {
 export interface RunSshCommandOptions extends SshAuthOptions {
   readonly preHostArgs?: ReadonlyArray<string>;
   readonly remoteCommandArgs?: ReadonlyArray<string>;
-  readonly stdin?: string;
+  readonly stdin?: string | ReturnType<FileSystem.FileSystem["stream"]>;
   readonly timeoutMs?: number;
   /** Keep the end of long failed-command stdout, where the final cause usually is. */
   readonly keepErrorOutputTail?: boolean;
@@ -234,7 +234,8 @@ export function sshTargetLogFields(target: DesktopSshEnvironmentTarget) {
   };
 }
 
-function stdinStream(input: string | undefined) {
+function stdinStream(input: RunSshCommandOptions["stdin"]) {
+  if (input !== undefined && typeof input !== "string") return input;
   return input === undefined ? Stream.empty : Stream.make(encoder.encode(input));
 }
 
