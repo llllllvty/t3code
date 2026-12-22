@@ -293,7 +293,7 @@ import { openUseInAnotherApp } from "./mcp/useInAnotherAppDialogStore";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
-import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
+import { CommandDialog, CommandDialogPopup } from "./ui/command";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
 import { suggestAppAccessForRemote } from "./sourceControlAppAccessToast";
@@ -1324,17 +1324,36 @@ function OpenCommandPaletteDialog(props: {
     void navigate({ to: "/settings/source-control" });
   };
 
+  const fileManagerName = getLocalFileManagerName(navigator.platform, messages);
+  // The native WSL picker can strip the distro name when it converts a UNC path.
+  const workspaceCanUseFileManager =
+    browseEnvironmentIsDesktopLocal &&
+    !(isWindowsPlatform(navigator.platform) && browseEnvironmentPlatform === "Linux") &&
+    (browseEnvironmentId === primaryEnvironmentId || browseDesktopInstanceId !== null);
+  const canOpenProjectFromFileManager =
+    browseEnvironmentId !== null &&
+    (workspaceFolder === null
+      ? browseEnvironmentId === primaryEnvironmentId ||
+        (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)
+      : workspaceCanUseFileManager) &&
+    typeof window !== "undefined" &&
+    typeof window.desktopBridge?.pickFolder === "function";
+
+  const pickProjectFolder = useStableCallback(() => handleOpenProjectFromFileManager());
   const buildAddProjectSourceGroups = (
     environmentId: EnvironmentId,
     readinessBySource: AddProjectRemoteSourceReadiness,
   ): CommandPaletteView["groups"] => {
+    const nativePicker = canOpenProjectFromFileManager && environmentId === browseEnvironmentId;
     const sourceItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [
       {
         kind: "action",
         value: `action:add-project:${environmentId}:local`,
         searchTerms: ["local", "folder", "directory", "browse"],
-        title: gt`Local folder`,
-        description: gt`Browse a folder on disk`,
+        title: nativePicker ? gt`Enter folder path` : gt`Local folder`,
+        description: nativePicker
+          ? gt`Paste a path or browse directories`
+          : gt`Browse a folder on disk`,
         icon: <FolderPlusIcon className={ITEM_ICON_CLASS} />,
         keepOpen: true,
         run: async () => {
@@ -1342,6 +1361,19 @@ function OpenCommandPaletteDialog(props: {
         },
       },
     ];
+
+    if (nativePicker) {
+      sourceItems.unshift({
+        kind: "action",
+        value: `action:add-project:${environmentId}:pick-folder`,
+        searchTerms: ["local", "folder", "directory", "browse", fileManagerName],
+        title: gt`Local folder`,
+        description: gt`Choose a folder in ${{ app: fileManagerName }}`,
+        icon: <FolderIcon className={ITEM_ICON_CLASS} />,
+        keepOpen: true,
+        run: pickProjectFolder,
+      });
+    }
 
     if (newProjectsRootFor(environmentId) !== null) {
       sourceItems.unshift({
@@ -3132,23 +3164,8 @@ function OpenCommandPaletteDialog(props: {
     query.trim().length > 0 &&
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase) &&
     !isRemoteProjectPending;
-  const fileManagerName = getLocalFileManagerName(navigator.platform, messages);
-  // The native WSL picker can strip the distro name when it converts a UNC path.
-  const workspaceCanUseFileManager =
-    browseEnvironmentIsDesktopLocal &&
-    !(isWindowsPlatform(navigator.platform) && browseEnvironmentPlatform === "Linux") &&
-    (browseEnvironmentId === primaryEnvironmentId || browseDesktopInstanceId !== null);
-  const canOpenProjectFromFileManager =
-    isBrowsing &&
-    browseEnvironmentId !== null &&
-    (workspaceFolder === null
-      ? browseEnvironmentId === primaryEnvironmentId ||
-        (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)
-      : workspaceCanUseFileManager) &&
-    typeof window !== "undefined" &&
-    window.desktopBridge !== undefined;
   const fileManagerInitialPath = (() => {
-    if (!canOpenProjectFromFileManager) {
+    if (!canOpenProjectFromFileManager || !isBrowsing) {
       return undefined;
     }
 
@@ -3393,7 +3410,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const handleOpenProjectFromFileManager = async () => {
+  async function handleOpenProjectFromFileManager() {
     if (!canOpenProjectFromFileManager || isPickingProjectFolder) {
       return;
     }
@@ -3435,11 +3452,18 @@ function OpenCommandPaletteDialog(props: {
           Object.keys(pickerOptions).length > 0 ? pickerOptions : undefined,
         );
       }
-    } catch {
-      setIsPickingProjectFolder(false);
+    } catch (error) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not open folder picker`,
+          description: thrownErrorMessage(error, messages) ?? gt`Enter the folder path manually.`,
+        }),
+      );
       return;
+    } finally {
+      setIsPickingProjectFolder(false);
     }
-    setIsPickingProjectFolder(false);
     if (!pickedPath || folderSelectionIsStale()) {
       return;
     }
@@ -3541,7 +3565,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     await submitBrowseFolder(pickedPath, closeProjectView, "picked");
-  };
+  }
 
   const submitButtonId = useId();
   const browseSubmitLabel =
@@ -3623,22 +3647,26 @@ function OpenCommandPaletteDialog(props: {
           ? gt`Select`
           : undefined;
 
-  const footerTrailing = canOpenProjectFromFileManager ? (
-    <CommandFooterAction
-      disabled={isPickingProjectFolder || workspaceFolderPending}
-      onClick={() => {
-        void handleOpenProjectFromFileManager();
-      }}
-    >
-      {gt`Open in ${{ app: fileManagerName }}`}
-    </CommandFooterAction>
-  ) : isThreadSearchPending && !isLinkedThreadSearch && !isBrowsing ? (
-    // In the footer, so the list keeps its height while message results may
-    // still arrive below it.
-    <span className="text-muted-foreground text-xs">
-      <T>Searching messages…</T>
-    </span>
-  ) : null;
+  const footerTrailing =
+    isBrowsing && canOpenProjectFromFileManager ? (
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={isPickingProjectFolder || workspaceFolderPending}
+        onClick={() => {
+          void handleOpenProjectFromFileManager();
+        }}
+      >
+        <FolderIcon className="size-4" />
+        {gt`Choose folder…`}
+      </Button>
+    ) : isThreadSearchPending && !isLinkedThreadSearch && !isBrowsing ? (
+      // In the footer, so the list keeps its height while message results may
+      // still arrive below it.
+      <span className="text-muted-foreground text-xs">
+        <T>Searching messages…</T>
+      </span>
+    ) : null;
 
   return (
     <CommandPaletteContent

@@ -1,3 +1,4 @@
+import "~/index.css";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
@@ -199,6 +200,39 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 
 const environmentId = EnvironmentId.make("local");
 
+it("opens the native picker directly and keeps manual browsing available after cancelling", async () => {
+  setup();
+  const pickFolder = vi.fn(async (): Promise<string | null> => null);
+  using _bridge = stubGlobal("desktopBridge", { getWslState: async () => null, pickFolder });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+  expect(pickFolder).toHaveBeenCalledTimes(1);
+  expect(scopes.addProject).not.toHaveBeenCalled();
+  pickFolder.mockResolvedValueOnce("/workspace/my project");
+  await page.getByText("Enter folder path", { exact: true }).click();
+  await page.getByRole("button", { name: "Choose folder…" }).click();
+  expect(pickFolder).toHaveBeenCalledTimes(2);
+  expect(scopes.addProject).toHaveBeenCalledTimes(1);
+  expect(scopes.addProject.mock.calls[0]?.[0]).toMatchObject({
+    environmentId,
+    input: { workspaceRoot: "/workspace/my project" },
+  });
+});
+
+it("browses the SSH host without invoking the desktop picker", async () => {
+  setup();
+  scopes.hasRemote = true;
+  const pickFolder = vi.fn(async () => null);
+  using _bridge = stubGlobal("desktopBridge", { pickFolder });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Build machine", { exact: true }).click();
+  await page.getByText("Local folder", { exact: true }).click();
+  await expect.element(page.getByRole("combobox")).toHaveValue("/remote/");
+  expect(pickFolder).not.toHaveBeenCalled();
+});
+
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
   setup();
   scopes.projects = [
@@ -221,9 +255,6 @@ it("rejects a picked POSIX folder whose name ends in a space instead of adding i
   using toast = vi.spyOn(toastManager, "add");
   await act(() => openCommandPalette({ open: "add-project" }));
   await page.getByText("Local folder", { exact: true }).click();
-  await act(() =>
-    (page.getByRole("button", { name: /Open in/ }).element() as HTMLButtonElement).click(),
-  );
 
   await vi.waitFor(() =>
     expect(toast).toHaveBeenCalledWith(
