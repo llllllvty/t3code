@@ -204,17 +204,9 @@ export function startThreadNotifications(
         .has(threadKey({ environmentId, threadId: thread.id }))
     )
       return;
-    const projectTitle = outsideScope
-      ? registry
-          .get(environmentProjects.projectsAtom)
-          .find(
-            (project) => project.environmentId === environmentId && project.id === thread.projectId,
-          )?.title
-      : undefined;
-    const description = projectTitle ? `${projectTitle} · ${thread.title}` : thread.title;
     const { notificationMode: mode, inAppNotificationsEnabled } = getClientSettings();
     const active = activeThread();
-    const title =
+    const statusLabel =
       kind === "completion"
         ? status === "waiting"
           ? m(msg("Turn finished · background command still running"))
@@ -228,6 +220,19 @@ export function startThreadNotifications(
               : status === "request"
                 ? m(msg("Guest request"))
                 : m(msg("Input needed"));
+    const title = kind === "completion" ? thread.title.trim() || statusLabel : statusLabel;
+    let description = thread.title;
+    if (kind === "completion") {
+      const project = registry
+        .get(environmentProjects.projectsAtom)
+        .find((item) => item.environmentId === environmentId && item.id === thread.projectId);
+      const machine = registry
+        .get(environmentSummaries.identitiesAtom)
+        .find((item) => item.environmentId === environmentId);
+      description = [title === statusLabel ? null : statusLabel, project?.title, machine?.label]
+        .filter(Boolean)
+        .join(" · ");
+    }
     if (hasNotificationSound(mode)) {
       void playNotificationSound(kind, () =>
         hasNotificationSound(getClientSettings().notificationMode),
@@ -278,7 +283,7 @@ export function startThreadNotifications(
             ? {}
             : {
                 cardAction: {
-                  label: `${m(msg("Open thread"))} · ${description}`,
+                  label: `${m(msg("Open thread"))} · ${thread.title}`,
                   onClick: () => {
                     toastManager.close(toastId);
                     openThread(false);

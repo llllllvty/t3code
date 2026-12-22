@@ -49,6 +49,9 @@ vi.mock(import("../state/presentation"), async (original) => {
     environmentSummaries: {
       ...actual.environmentSummaries,
       // Read lazily: the factory runs before this module's own bindings exist.
+      get identitiesAtom() {
+        return identitiesAtom as never;
+      },
       get environmentIdsAtom() {
         return environmentIdsAtom as never;
       },
@@ -108,6 +111,10 @@ const shellAtom = Atom.family((_id: string) => Atom.make<unknown>(null));
 const environmentIdsAtom = Atom.make<ReadonlyArray<string>>([]);
 const noRequestsAtom = Atom.make(new Map());
 const noDelegatedAtom = Atom.make<ReadonlySet<string>>(new Set<string>());
+const identitiesAtom = Atom.make([
+  { environmentId: "one", label: "Workstation" },
+  { environmentId: "two", label: "Test machine" },
+]);
 const projectsAtom = Atom.make(
   ["project", "other"].map((id) => ({
     id,
@@ -350,32 +357,32 @@ it.each([false])(
       watching("turn", "completed", "2026-09-13T07:00:01.000Z", false, monitor),
     );
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-    expect(titles()).toEqual(["Thread completed"]);
+    expect(titles()).toEqual(["Test thread"]);
 
     state.shells.set("one", watching("wake", "running", null, true, monitor));
     state.shells.set(
       "one",
       watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, monitor),
     );
-    expect(titles()).toEqual(["Thread completed"]);
+    expect(titles()).toEqual(["Test thread"]);
 
     // The adapter drains the roster before the final wake starts.
     state.shells.set("one", watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []));
-    expect(titles()).toEqual(["Thread completed"]);
+    expect(titles()).toEqual(["Test thread"]);
     if (disconnect) {
       state.shells.set("one", {
         ...watching("wake", "completed", "2026-09-13T07:00:09.000Z", true, []),
         status: "cached",
       });
       vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
-      expect(titles()).toEqual(["Thread completed"]);
+      expect(titles()).toEqual(["Test thread"]);
     }
 
     state.shells.set("one", watching("final", "running", null, false, []));
     vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     state.shells.set("one", watching("final", "completed", "2026-09-13T07:00:11.000Z", false, []));
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(2));
-    expect(titles()).toEqual(["Thread completed", "Thread completed"]);
+    expect(titles()).toEqual(["Test thread", "Test thread"]);
     expect(state.sound).toHaveBeenCalledTimes(2);
   },
 );
@@ -415,14 +422,14 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(3));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
-      "Thread completed",
+      "Test thread",
       flag === "hasPendingApprovals" ? "Approval needed" : "Input needed",
     ]);
     state.shells.set("one", { ...shell(completed, asking, offline, done), status: "cached" });
     state.shells.set("one", shell(completed, asking, offline, done));
     expect(TestNotification.sent.map(({ title }) => title)).toEqual([
       "Approval needed",
-      "Thread completed",
+      "Test thread",
       flag === "hasPendingApprovals" ? "Approval needed" : "Input needed",
     ]);
   },
@@ -449,7 +456,7 @@ it("closes a completion notification once the thread is read on another client",
   state.shells.set("one", completed(null));
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const notification = TestNotification.sent[0]!;
-  expect(notification.title).toBe("Thread completed");
+  expect(notification.title).toBe("Test thread");
   expect(state.badge).toHaveBeenLastCalledWith(1);
 
   state.shells.set("one", completed("2026-09-13T07:06:00.000Z"));
@@ -492,8 +499,8 @@ it("keeps cross-project completions and their badge when switching filters witho
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
   const notification = TestNotification.sent[0]!;
-  expect(notification.title).toBe("Thread completed");
-  expect(notification.options.body).toBe("project · Test thread");
+  expect(notification.title).toBe("Test thread");
+  expect(notification.options.body).toBe("Thread completed · project · Workstation");
   useUiStateStore.setState({ sidebarProjectScopeKeys: [] });
   useUiStateStore.setState({ sidebarProjectScopeKeys: ["one:/repo/other"] });
   expect(notification.close).not.toHaveBeenCalled();
@@ -523,8 +530,8 @@ it("keeps an actionable cross-project toast until the thread is opened", async (
   await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
   const toast = state.toast.mock.calls[0]![0];
   expect(toast).toMatchObject({
-    title: "Thread completed",
-    description: "project · Test thread",
+    title: "Test thread",
+    description: "Thread completed · project · Workstation",
     timeout: 0,
   });
   expect(TestNotification.sent).toHaveLength(0);
@@ -552,7 +559,7 @@ it("still scopes approval requests to selected projects", async () => {
     }),
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-  expect(TestNotification.sent.map((item) => item.title)).toEqual(["Thread completed"]);
+  expect(TestNotification.sent.map((item) => item.title)).toEqual(["Test thread"]);
 });
 
 it("notifies like the sidebar when the filtered project has not loaded", async () => {
@@ -566,7 +573,7 @@ it("notifies like the sidebar when the filtered project has not loaded", async (
     }),
   );
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Thread completed"]);
+  expect(TestNotification.sent.map(({ title }) => title)).toEqual(["Test thread"]);
 });
 
 it.each([true, false])("shows one completion for the open thread (focused: %s)", async (front) => {
@@ -584,15 +591,15 @@ it.each([true, false])("shows one completion for the open thread (focused: %s)",
   if (front) {
     await vi.waitFor(() => expect(state.toast).toHaveBeenCalledTimes(1));
     expect(state.toast.mock.calls[0]?.[0]).toMatchObject({
-      title: "Thread completed",
-      description: "Test thread",
+      title: "Test thread",
+      description: "Thread completed · project · Workstation",
     });
     expect(state.toast.mock.calls[0]?.[0]).not.toHaveProperty("actionProps");
     expect(state.toast.mock.calls[0]?.[0]).not.toHaveProperty("data.cardAction");
     expect(TestNotification.sent).toHaveLength(0);
   } else {
     await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-    expect(TestNotification.sent[0]?.title).toBe("Thread completed");
+    expect(TestNotification.sent[0]?.title).toBe("Test thread");
     expect(state.toast).not.toHaveBeenCalled();
   }
 });
@@ -620,7 +627,9 @@ it("announces a finished turn once while its background command remains stoppabl
     });
   publish(true);
   await vi.waitFor(() => expect(TestNotification.sent).toHaveLength(1));
-  expect(TestNotification.sent[0]?.title).toBe("Turn finished · background command still running");
+  expect(TestNotification.sent[0]?.options.body).toContain(
+    "Turn finished · background command still running",
+  );
   publish(false);
   state.shells.set("two", shell({ hasPendingApprovals: true }));
   await vi.waitFor(() =>
@@ -655,6 +664,7 @@ it("opens the clicked background thread even when focus comes first and a newer 
     params: { environmentId: "one", threadId: "thread" },
   });
   expect(first!.close).toHaveBeenCalledTimes(1);
+  expect(second!.options.body).toContain("Test machine");
   expect(second!.close).not.toHaveBeenCalled();
   first!.dispatchEvent(new Event("click"));
   expect(state.navigate).toHaveBeenCalledTimes(1);
