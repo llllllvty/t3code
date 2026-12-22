@@ -41,6 +41,7 @@ export interface UpdatesHarnessOptions {
   readonly env?: Record<string, string | undefined>;
   readonly platform?: NodeJS.Platform;
   readonly officialFeed?: boolean;
+  readonly customFeed?: boolean;
   readonly packageType?: string | undefined;
   readonly extractedAppImage?: boolean;
   readonly installRecord?: string | undefined;
@@ -288,6 +289,9 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
         ? (installRecords.get(path) ?? previousInstallRecord)
         : undefined;
       if (installRecord !== undefined) return Effect.succeed(installRecord);
+      if (options.customFeed && path === "/missing/resources/app-update.yml") {
+        return Effect.succeed("provider: github\nowner: llllllvty\nrepo: t3code");
+      }
       if (options.officialFeed && path === "/missing/resources/app-update.yml") {
         return Effect.succeed("provider: github\nowner: pingdotgg\nrepo: t3code");
       }

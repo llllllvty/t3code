@@ -416,9 +416,7 @@ export const make = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
-  const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
-  // Any user can set the mock flag, so it never replaces an administrator's update source.
-  const mockUpdates = config.mockUpdates && policy.message === null;
+  const configuredPolicy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
 
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
   const installRunningBackendsRef = yield* Ref.make<
@@ -479,6 +477,23 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
+
+  const { github } = configuredPolicy;
+  const policy =
+    github &&
+    (environment.platform !== "win32" ||
+      !Option.exists(
+        appUpdateYmlConfig,
+        (feed) =>
+          feed.provider === "github" && feed.owner === github.owner && feed.repo === github.repo,
+      ))
+      ? {
+          ...configuredPolicy,
+          mode: "off" as const,
+          message: "This build does not have the custom GitHub update feed.",
+        }
+      : configuredPolicy;
+  const mockUpdates = !github && config.mockUpdates && policy.message === null;
 
   // electron-updater uses this marker to install .deb updates with dpkg.
   const isDebPackage =
@@ -1480,7 +1495,9 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      if (mockUpdates) {
+      if (github && policy.mode !== "off") {
+        yield* electronUpdater.setFeedURL({ provider: "github", ...github });
+      } else if (mockUpdates) {
         yield* electronUpdater.setFeedURL({
           provider: "generic",
           url: `http://localhost:${config.mockUpdateServerPort}`,

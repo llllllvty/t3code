@@ -888,6 +888,27 @@ describe("DesktopUpdates under a managed policy", () => {
     ...policy,
   });
 
+  it.effect(
+    "pins Windows updates to the custom stable repository even with mock updates enabled",
+    () =>
+      Effect.gen(function* () {
+        const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+        const harness = makeHarness({ policy, platform: "win32", customFeed: true });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const updates = yield* DesktopUpdates.DesktopUpdates;
+            yield* updates.configure;
+            assert.deepEqual(harness.feedUrls(), [
+              { provider: "github", owner: "llllllvty", repo: "t3code" },
+            ]);
+            assert.isTrue((yield* updates.check("menu")).checked);
+            const error = yield* updates.setChannel("nightly").pipe(Effect.flip);
+            assert.equal(error._tag, "DesktopUpdateChannelManagedError");
+          }),
+        ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+      }).pipe(Effect.provide(DesktopUpdatePolicy.layer)),
+  );
+
   it.effect("keeps the custom build off official update tracks even with a feed", () =>
     Effect.gen(function* () {
       const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;

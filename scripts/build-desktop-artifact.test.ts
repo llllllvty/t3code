@@ -346,6 +346,18 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         undefined,
       );
 
+      const windows = yield* createBuildConfig(
+        "win",
+        "nsis",
+        "0.1.17",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      assert.deepStrictEqual(windows.publish, [
+        { provider: "github", owner: "llllllvty", repo: "t3code", releaseType: "release" },
+      ]);
       assert.isNull(preview.publish);
       assert.isNull(previewChannel.publish);
       assert.deepStrictEqual(release.publish, [

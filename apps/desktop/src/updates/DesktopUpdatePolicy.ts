@@ -1,8 +1,10 @@
+import { DESKTOP_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import type { ManagedUpdatesMode } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 
 export interface UpdatePolicy {
+  readonly github?: typeof DESKTOP_RELEASE_REPOSITORY;
   readonly mode: ManagedUpdatesMode;
   readonly feedUrl: string | undefined;
   readonly allowNightly: boolean;
@@ -21,12 +23,10 @@ export const unmanagedUpdatePolicy: UpdatePolicy = {
   message: null,
 };
 
-// Official builds replace this fork. Keep updates off even if packaging embeds a feed.
 export const layer = Layer.succeed(DesktopUpdatePolicy, {
-  mode: "off",
-  feedUrl: undefined,
+  ...unmanagedUpdatePolicy,
+  github: DESKTOP_RELEASE_REPOSITORY,
   allowNightly: false,
-  message: "Official T3 Code updates are disabled in this custom build.",
 });
 
 export const layerTest = (policy: UpdatePolicy = unmanagedUpdatePolicy) =>
