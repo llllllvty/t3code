@@ -7,10 +7,14 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import * as AcpErrors from "effect-acp/errors";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 import {
+  ANTIGRAVITY_REFRESH_UNAVAILABLE,
+  retryAntigravityAuthentication,
   ANTIGRAVITY_AUTH_BROWSER_MARKER,
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
@@ -224,6 +228,55 @@ describe("Antigravity code sign-in", () => {
 });
 
 describe("Antigravity sign-in errors", () => {
+  const headless = AcpErrors.AcpRequestError.internalError("No browser is available here (SSH)");
+  it.effect("retries a masked refresh timeout without requiring a new login", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const request = Effect.suspend(() =>
+        ++calls === 1
+          ? Effect.sleep("15 seconds").pipe(Effect.andThen(Effect.fail(headless)))
+          : Effect.void,
+      );
+      const fiber = yield* retryAntigravityAuthentication(request, (retry) => retry).pipe(
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("16 seconds");
+      yield* Fiber.join(fiber);
+      expect(calls).toBe(2);
+    }),
+  );
+  it.effect("bounds network retries and keeps failures distinct from sign-out", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const request = Effect.suspend(() => {
+        calls++;
+        return Effect.fail(AcpErrors.AcpRequestError.internalError("token refresh: i/o timeout"));
+      });
+      const fiber = yield* retryAntigravityAuthentication(request, (retry) => retry).pipe(
+        Effect.flip,
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("10 seconds");
+      const failure = yield* Fiber.join(fiber);
+      expect(calls).toBe(4);
+      expect(failure).toMatchObject({ detail: ANTIGRAVITY_REFRESH_UNAVAILABLE });
+      expect(isAntigravitySignInRequiredError(failure)).toBe(false);
+    }),
+  );
+  it.effect("passes through missing credentials and rejected grants without retry", () =>
+    Effect.gen(function* () {
+      for (const error of [
+        headless,
+        AcpErrors.AcpRequestError.authRequired(),
+        AcpErrors.AcpRequestError.internalError("invalid_grant: revoked"),
+      ]) {
+        const failure = yield* retryAntigravityAuthentication(Effect.fail(error), () =>
+          Effect.die("unexpected retry"),
+        ).pipe(Effect.flip);
+        expect(failure).toBe(error);
+      }
+    }),
+  );
   it("recognizes native auth-required errors and the blocked-login transport error", () => {
     expect(isAntigravitySignInRequiredError(AcpErrors.AcpRequestError.authRequired())).toBe(true);
     // The 1.5 CLI's `authenticate` answer when it has no sign-in and no display to open a browser on.

@@ -56,6 +56,8 @@ import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import { brokenRuntimeError } from "../providerCompatibility.ts";
 import * as AntigravityUsage from "./AntigravityUsage.ts";
 import {
+  ANTIGRAVITY_REFRESH_UNAVAILABLE,
+  retryAntigravityAuthentication,
   antigravityAuthConfigIssue,
   antigravityAuthLabel,
   antigravityAuthUsesBrowser,
@@ -115,6 +117,7 @@ const DRIVER = ProviderDriverKind.make("antigravity");
 const decodeSettings = Schema.decodeSync(AntigravitySettings);
 const isNodeRuntimeUnavailableError = Schema.is(NodeRuntimeUnavailableError);
 const isAcpRequestError = Schema.is(AcpErrors.AcpRequestError);
+const isAcpTransportError = Schema.is(AcpErrors.AcpTransportError);
 const isProviderSetupError = Schema.is(ProviderSetupError);
 const isAcpErrorDetails = Schema.is(Schema.Struct({ details: Schema.String }));
 const RememberedRuntimeModes = Schema.fromJsonString(
@@ -358,6 +361,8 @@ function withVersionAdvisory(input: {
 
 // Keep upstream diagnostics in cause; only recognized, fixed text reaches clients.
 function refreshFailureDetail(cause: unknown) {
+  if (isAcpTransportError(cause) && cause.detail === ANTIGRAVITY_REFRESH_UNAVAILABLE)
+    return cause.detail;
   return isAcpRequestError(cause) &&
     cause.operation === "receive-response" &&
     isAcpErrorDetails(cause.data) &&
@@ -755,6 +760,12 @@ export const AntigravityDriver: ProviderDriver<
       );
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
+        ...(auth.authMethod === "oauth-personal" && runtimeInput.onAuthorizationUrl === undefined
+          ? {
+              withStartupAuthentication: (request) =>
+                retryAntigravityAuthentication(request, provider.whileReconnecting),
+            }
+          : {}),
         authMethod: auth.authMethod,
         childProcessSpawner: spawner,
         spawn,

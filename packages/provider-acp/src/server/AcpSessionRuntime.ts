@@ -145,6 +145,10 @@ export interface AcpSessionRuntimeOptions {
   readonly authMethodId?: string;
   /** Authenticate before opening: Antigravity selects its credential source from the method. */
   readonly authenticateEagerly?: boolean;
+  /** Provider-specific recovery applies only to authentication, never to session setup or prompts. */
+  readonly withStartupAuthentication?: (
+    request: Effect.Effect<void, EffectAcpErrors.AcpError>,
+  ) => Effect.Effect<void, EffectAcpErrors.AcpError>;
   readonly mcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
   /** Sent on every session/new, load, resume and fork; omitting them clears an agent's stored roots. */
   readonly additionalDirectories?: ReadonlyArray<string>;
@@ -2451,6 +2455,13 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
   const startOnce = Effect.gen(function* () {
     const initializeResult = yield* initialize;
 
+    const authenticate = (methodId: string) => {
+      const request = Effect.suspend(() =>
+        runLoggedRequest("authenticate", { methodId }, acp.agent.authenticate({ methodId })),
+      ).pipe(Effect.asVoid);
+      return options.withStartupAuthentication?.(request) ?? request;
+    };
+
     const authenticateAfterRequired = Effect.fn("AcpSessionRuntime.authenticateAfterRequired")(
       function* (
         authRequiredError: EffectAcpErrors.AcpError,
@@ -2486,14 +2497,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
           return yield* authRequiredError;
         }
 
-        const authenticatePayload = {
-          methodId: authMethodId,
-        } satisfies EffectAcpSchema.AuthenticateRequest;
-        yield* runLoggedRequest(
-          "authenticate",
-          authenticatePayload,
-          acp.agent.authenticate(authenticatePayload),
-        );
+        yield* authenticate(authMethodId);
       },
     );
 
@@ -2557,14 +2561,7 @@ export const make = Effect.fn("AcpSessionRuntime.make")(function* (
     if (options.authenticateEagerly === true) {
       // The configured method is authoritative here: Antigravity accepts
       // methods (API key, Vertex) it does not list in `initialize`.
-      const authenticatePayload = {
-        methodId: options.authMethodId ?? "",
-      } satisfies EffectAcpSchema.AuthenticateRequest;
-      yield* runLoggedRequest(
-        "authenticate",
-        authenticatePayload,
-        acp.agent.authenticate(authenticatePayload),
-      );
+      yield* authenticate(options.authMethodId ?? "");
     }
     const { sessionId, sessionSetupResult } = yield* setupSession.pipe(
       Effect.catchIf(

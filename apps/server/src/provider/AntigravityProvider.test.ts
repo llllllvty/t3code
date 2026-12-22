@@ -428,6 +428,29 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
     }),
   );
 
+  it.effect(
+    "keeps models and auth while reconnecting and does not restore a signed-out account",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+        const provider = harness.provider;
+        yield* provider.onSessionStarted(started);
+        const before = yield* provider.snapshot.getSnapshot;
+        yield* provider.whileReconnecting(
+          Effect.gen(function* () {
+            expect(yield* provider.snapshot.getSnapshot).toMatchObject({
+              message: "Reconnecting to Google…",
+              auth: before.auth,
+              models: before.models,
+            });
+            yield* provider.onSignedOut;
+          }),
+        );
+        expect((yield* provider.snapshot.getSnapshot).auth.status).toBe("unauthenticated");
+      }),
+  );
+
   it.effect("clears all account metadata on authentication failure", () =>
     Effect.gen(function* () {
       const auth = { type: "gemini-api-key", label: "Gemini API key" };

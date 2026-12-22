@@ -5,6 +5,7 @@ import type { AntigravityAuthMethod, ProviderInstanceId } from "@t3tools/contrac
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable, nodeRuntimeUnavailableMessage } from "@t3tools/shared/nodeRuntime";
 import * as Digest from "effect/crypto/Digest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as FileSystem from "effect/FileSystem";
@@ -165,6 +166,53 @@ function authSupportError(detail: string) {
 
 // The 1.5 CLI answers `authenticate` with this internal error when it has no sign-in and no display.
 const NATIVE_CLI_NO_BROWSER_PREFIX = "No browser is available here";
+
+export const ANTIGRAVITY_REFRESH_UNAVAILABLE =
+  "Could not refresh the Google connection after 3 retries. Check your network and try again. Your saved sign-in was kept.";
+
+type AuthRequest = Effect.Effect<void, AcpErrors.AcpError>;
+
+export function retryAntigravityAuthentication(
+  request: AuthRequest,
+  whileReconnecting: (retry: AuthRequest) => AuthRequest,
+): AuthRequest {
+  const delays = [1000, 3000, 6000];
+  const attempt = Effect.fn("AntigravityAuth.authenticate")(function* (
+    index: number,
+  ): Effect.fn.Return<void, AcpErrors.AcpError> {
+    const start = yield* Clock.currentTimeMillis;
+    const result = yield* Effect.result(request);
+    if (result._tag === "Success") return;
+    const error = result.failure;
+    const message = isAcpRequestError(error)
+      ? (error.errorMessage ?? "")
+      : isAcpTransportError(error)
+        ? (error.detail ?? "")
+        : "";
+    if (/invalid_grant|invalid_client|revoked|unauthorized_client/i.test(message))
+      return yield* error;
+    // agy 1.5 masks its 15s keyring refresh timeout as a headless login error.
+    // A missing credential fails immediately. After a timeout the same process
+    // can repeat the headless error without waiting for a second refresh.
+    const timedOut =
+      isAcpRequestError(error) &&
+      error.code === -32603 &&
+      message.startsWith(NATIVE_CLI_NO_BROWSER_PREFIX) &&
+      (index > 0 || (yield* Clock.currentTimeMillis) - start >= 14000);
+    if (
+      !timedOut &&
+      !/ETIMEDOUT|ECONNRESET|EAI_AGAIN|deadline exceeded|timed?\s*out|network (?:error|is unreachable)|connection reset/i.test(
+        message,
+      )
+    )
+      return yield* error;
+    const delay = delays[index];
+    if (delay === undefined) return yield* authSupportError(ANTIGRAVITY_REFRESH_UNAVAILABLE);
+    const retry = Effect.sleep(delay).pipe(Effect.andThen(attempt(index + 1)));
+    yield* index === 0 ? whileReconnecting(retry) : retry;
+  });
+  return attempt(0);
+}
 
 export function isAntigravitySignInRequiredError(error: unknown): boolean {
   return (

@@ -232,6 +232,7 @@ function isMissingInstallation(
 interface AntigravityProviderState {
   readonly draft: ServerProviderDraft;
   readonly authRevision: number;
+  readonly reconnecting?: number;
   readonly supportsAudioInput: boolean;
 }
 
@@ -364,9 +365,25 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       yield* options.rememberRuntimeModes(next);
     }
   });
-  const getSnapshot = SubscriptionRef.get(metadata).pipe(
-    Effect.flatMap((state) => options.stampIdentity(state.draft)),
-  );
+  // Overlay recovery on the live snapshot so a concurrent account change is never restored.
+  const stampSnapshot = ({ draft, reconnecting }: AntigravityProviderState) =>
+    options.stampIdentity(
+      reconnecting && draft.auth.status !== "unauthenticated" && draft.status !== "error"
+        ? { ...draft, status: "warning", message: "Reconnecting to Google…" }
+        : draft,
+    );
+  const getSnapshot = SubscriptionRef.get(metadata).pipe(Effect.flatMap(stampSnapshot));
+  const trackReconnect = (delta: number) =>
+    SubscriptionRef.update(metadata, (state) => ({
+      ...state,
+      reconnecting: Math.max(0, (state.reconnecting ?? 0) + delta),
+    }));
+  const whileReconnecting = <A, E>(retry: Effect.Effect<A, E>) =>
+    Effect.acquireUseRelease(
+      trackReconnect(1),
+      () => retry,
+      () => trackReconnect(-1),
+    );
 
   // The quota read can take 30 seconds, so it never blocks readiness or a session start.
   // One read at a time; sign-in, sign-out and revoked access interrupt it, so no stale read lands.
@@ -563,7 +580,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     if (initialized && (discarded || !(yield* PublishingUsage))) {
       yield* refreshUsage(!accountChanged);
     }
-    return yield* options.stampIdentity(next.draft);
+    return yield* stampSnapshot(next);
   });
 
   const resolveMaintenance =
@@ -591,11 +608,12 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         // Enrichment retains the published windows. Let the health check publish a new
         // identity and its windows together.
         Stream.runForEach(
-          Effect.fnUntraced(function* ({ draft }) {
+          Effect.fnUntraced(function* (state) {
+            const { draft } = state;
             const published = yield* getPublished;
             if (published.usageLimits?.windows.length && published.auth.email !== draft.auth.email)
               return;
-            yield* publishSnapshot(yield* options.stampIdentity(draft));
+            yield* publishSnapshot(yield* stampSnapshot(state));
           }),
         ),
       ),
@@ -640,6 +658,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
         (cwd ? (workspace?.slashCommands ?? workspaceCommands.get(cwd)) : undefined) ??
         draft.slashCommands;
       const next = {
+        ...state,
         authRevision: state.authRevision + 1,
         supportsAudioInput,
         draft: {
@@ -882,6 +901,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       ),
       Effect.asVoid,
     ),
+    whileReconnecting,
     onSignedOut: clearAccountMetadata(),
     onAuthRequired: clearAccountMetadata(),
     snapshotForCwd,
