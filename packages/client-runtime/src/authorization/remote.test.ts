@@ -9,6 +9,7 @@ import { EnvironmentAuthInvalidError } from "@t3tools/contracts";
 import { hashTelemetryId } from "@t3tools/shared/telemetryId";
 import {
   bootstrapRemoteBearerSession,
+  readClientOwnerParams,
   exchangeRemoteDpopAccessToken,
   issueRemoteDpopWebSocketTicket,
   issueRemoteWebSocketTicket,
@@ -263,6 +264,19 @@ describe("remote environment authorization", () => {
       });
       expect(new URL(url).searchParams.get("wsTicket")).toBe("old-ticket");
       expect(new URL(url).searchParams.get("dpop")).toBe("proof-3");
+    }),
+  );
+
+  it.effect("omits both owner hashes when mobile analytics are disabled", () =>
+    Effect.gen(function* () {
+      const owners = yield* readClientOwnerParams.pipe(
+        Effect.provideService(ClientCapabilities.AnalyticsDevice, null),
+        Effect.provideService(ClientCapabilities.CloudSession, {
+          identity: Effect.succeedSome({ accountId: "user_connect" }),
+          clerkToken: Effect.succeed("clerk-token"),
+        }),
+      );
+      expect(owners).toEqual({});
     }),
   );
 

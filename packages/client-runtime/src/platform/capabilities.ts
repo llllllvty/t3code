@@ -45,11 +45,12 @@ export class RelayDeviceIdentity extends Context.Service<
 /**
  * A random id this client keeps across launches. Environments it connects to
  * record its hash, so two environments opened from one device share an owner
- * in analytics even when nobody is signed in.
+ * in analytics even when nobody is signed in. A null service disables both
+ * device and account attribution without disabling the authenticated relay.
  */
 export class AnalyticsDevice extends Context.Reference<{
   readonly id: Effect.Effect<Option.Option<string>>;
-}>("@t3tools/client-runtime/platform/capabilities/AnalyticsDevice", {
+} | null>("@t3tools/client-runtime/platform/capabilities/AnalyticsDevice", {
   defaultValue: () => ({ id: Effect.succeedNone }),
 }) {}
 
